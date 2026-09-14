@@ -1,0 +1,6 @@
+build*/
+*.tmp
+exports/
+dist/
+__pycache__/
+*.pyc

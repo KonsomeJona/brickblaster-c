@@ -1,0 +1,4 @@
+* text=auto
+reference/** -text
+assets/** -text
+LICENSE -text

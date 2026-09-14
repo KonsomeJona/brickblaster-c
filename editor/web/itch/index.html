@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Brick Blaster — Jeu et éditeur</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#090b14;color:#eeeefa;font:14px system-ui,sans-serif}nav{height:58px;display:flex;align-items:center;gap:10px;padding:8px;border-bottom:1px solid #4e638a}button,a{color:#ffd080}button{font:inherit;background:#171b2c;border:1px solid #4e638a;padding:9px;cursor:pointer}button[aria-pressed=true]{background:#7b284f;color:#fff;border-color:#f69ecb}a{margin-left:auto}iframe{display:block;width:100%;height:calc(100% - 58px);border:0;background:#000}[hidden]{display:none!important}
+</style>
+<nav aria-label="Jeu et création"><button id="play" aria-pressed="true">Jouer</button><button id="edit" aria-pressed="false">Éditeur et niveaux publics</button><a href="https://brickblaster.takohi.me/editor/index.html" target="_blank" rel="noopener">Éditeur en grand ↗</a></nav>
+<iframe id="game" title="Brick Blaster — jeu" allow="autoplay; fullscreen; gamepad" allowfullscreen></iframe>
+<iframe id="editor" title="Éditeur et bibliothèque publique Brick Blaster" allow="autoplay; fullscreen; clipboard-write" allowfullscreen hidden></iframe>
+<script>
+const game=document.getElementById('game'),editor=document.getElementById('editor');
+function select(edit){
+ if(edit){
+  if(!game.hidden && game.src && !game.src.endsWith('about:blank') && !confirm('Ouvrir l’éditeur ? La partie en cours sera arrêtée.')) return;
+  game.src='about:blank';
+  if(!editor.getAttribute('src')) editor.src='editor/index.html'+location.search+location.hash;
+ }else{
+  // Keep the editor and its unsaved document in memory while playing the game.
+  const api=editor.contentWindow.BrickEditor;
+  if(api && api.state(3) && !api.state(6)) api.command(3);
+  game.src='game/index.html';
+ }
+ game.hidden=edit;editor.hidden=!edit;
+ document.getElementById('play').setAttribute('aria-pressed',String(!edit));
+ document.getElementById('edit').setAttribute('aria-pressed',String(edit));
+}
+document.getElementById('play').onclick=()=>{if(game.hidden)select(false)};
+document.getElementById('edit').onclick=()=>{if(editor.hidden)select(true)};
+select(new URLSearchParams(location.search).has('level') || location.hash==='#editor');
+</script>
+</html>
