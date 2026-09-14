@@ -141,6 +141,7 @@ if(EMSCRIPTEN)
         # mounts it and loads it before main() runs.
         "-lidbfs.js"
         "SHELL:--pre-js ${CMAKE_SOURCE_DIR}/web/idbfs-pre.js"
+        # The in-game editor's copies (custom.lv?) live in the same /save.
     )
 endif()
 
