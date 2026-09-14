@@ -50,7 +50,10 @@ int screen_desired_music(const ScreenState *state) {
             /* MAIN.ASM:85-105  @@demo never calls Load_Music (only @@play
              * does, MAIN.ASM:119-121): the attract demo keeps blaster.mod. */
             if (state->demo_flag) { desired = MUSIC_BLASTER; break; }
-            desired = (state->world == 0) ? MUSIC_THELAST : MUSIC_LODE;
+            /* The port's atoll world borrows the credits module, the only
+             * track the campaign never plays. */
+            desired = (state->world == 0) ? MUSIC_THELAST
+                    : (state->world == 3) ? MUSIC_CREDIT : MUSIC_LODE;
             break;
         case STATE_GAME_OVER:
             /* HISCORE.ASM:124-126  Display_score, duel branch:
