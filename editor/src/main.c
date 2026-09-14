@@ -385,9 +385,14 @@ EMSCRIPTEN_KEEPALIVE int bb_import(const char *file,int selected_world) {
 }
 EMSCRIPTEN_KEEPALIVE const char *bb_export(int bank) {
     static char name[64];
+    unsigned char saved[ED_BANK_BYTES];
+    /* Mode 2 produces bytes for play/share without marking the local drawing saved. */
+    if(bank==2) memcpy(saved,doc.saved,sizeof(saved));
     if(bank) snprintf(name,sizeof(name),"/custom.lv%d",world);
     else snprintf(name,sizeof(name),"/level_%02d.lvl",doc.board.current+1);
-    if(!doc_export(&doc,name,bank,message,sizeof(message))) return NULL;
+    int ok=doc_export(&doc,name,bank!=0,message,sizeof(message));
+    if(bank==2) memcpy(doc.saved,saved,sizeof(saved));
+    if(!ok) return NULL;
     return name;
 }
 EMSCRIPTEN_KEEPALIVE void bb_options(int selected_world,int selected_difficulty) {

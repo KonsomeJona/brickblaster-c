@@ -1,5 +1,16 @@
 # Versions
 
+## 0.3.0 — jeu au-dessus, niveaux et mondes dans la vraie partie
+
+- Jeu original, éditeur puis bibliothèque affichés sur une même page défilante.
+- Jouer un fichier ou une création publique charge le jeu complet.
+- Monde : enchaînement de 1 à 80 niveaux ; sélecteur pour jouer un tableau seul.
+- Publication directe du monde complet, explications des deux formats.
+- Le dessin et son indicateur de modifications restent intacts pendant le jeu.
+- Campagnes originales conservées ; retour au menu original en un bouton.
+- Tests du vrai jeu, fin de niveau, progression du monde, sélection et liens partagés.
+
+
 ## 0.2.0 — navigateur et monorepo, 14 septembre 2026
 
 - Même éditeur C/raylib compilé en WebAssembly, canvas original en 4:3.

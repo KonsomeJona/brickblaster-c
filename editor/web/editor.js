@@ -27,15 +27,15 @@ window.BrickEditor = (() => {
         $('previous').disabled = state(1) <= 0;
         $('next').disabled = state(1) + 1 >= state(2);
         $('append').disabled = state(2) >= 80;
-        $('test').textContent = state(3) ? 'Revenir au dessin' : 'Jouer / tester';
+        $('test').textContent = state(3) ? 'Revenir au dessin' : 'Tester dans l’éditeur';
         $('pause').disabled = $('restart').disabled = !state(3);
         $('pause').textContent = state(6) ? 'Reprendre' : 'Pause';
         $('world').value = String(state(4));
         $('difficulty').value = String(state(5));
     }
-    function getExport(bank = false) {
+    function getExport(bank = false, markSaved = false) {
         requireReady();
-        const file = call('bb_export', 'string', ['number'], [Number(bank)]);
+        const file = call('bb_export', 'string', ['number'], [bank ? (markSaved ? 1 : 2) : 0]);
         if (!file) throw Error(call('bb_error', 'string'));
         return {name: file.split('/').pop(), bytes: Module.FS.readFile(file)};
     }
@@ -48,7 +48,7 @@ window.BrickEditor = (() => {
     }
     function download(bank = false) {
         try {
-            const file = getExport(Boolean(bank));
+            const file = getExport(Boolean(bank), true);
             saveBytes(file.bytes, file.name);
             say(`${file.name} proposé en téléchargement (${file.bytes.length} octets).`);
             focus(); update();

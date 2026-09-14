@@ -107,3 +107,15 @@ redimensionnement. Le partage vérifie le contenu téléchargé par SHA-256 et
 par comparaison aux octets envoyés depuis un second contexte navigateur.
 Ces contrôles ne prouvent pas une équivalence complète de tous les états
 du logiciel original, ni un rythme de retrace identique à son environnement.
+
+## Chargement des créations dans le jeu complet
+
+La page 0.3.0 utilise le jeu complet, issu du commit consigné dans
+`../game/ORIGIN.txt`. Les ressources préchargées sont extraites du paquet web
+précédent ; `../game/assets-sha256.json` conserve le hash de chacun des 541
+fichiers, y compris les images dont les offsets étaient écrits en notation
+scientifique dans le JavaScript minifié. Tous ont été comparés aux octets du
+paquet d'origine. Le module custom_level ajoute une campagne en mémoire ;
+les fichiers des mondes d'origine restent intacts. Le chargement, la progression
+et l'écran de fin utilisent la machine d'états du jeu complet. La sélection
+publique ne lance plus la prévisualisation de l'éditeur.

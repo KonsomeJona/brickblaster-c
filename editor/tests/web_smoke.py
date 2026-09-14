@@ -1,4 +1,5 @@
-"""Real browser files, input, playtest, and optional public-library round trip.
+"""Isolated editor: real browser files, original input, and preview.
+Public library/game integration is covered by full_game_web.py.
 
 Usage: python3 tests/web_smoke.py URL [--publish]
 Live fixtures are recorded in /tmp/brickblaster-qa-ids.json for scoped cleanup.
@@ -13,6 +14,8 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 URL = sys.argv[1]
 PUBLISH = '--publish' in sys.argv
+if PUBLISH:
+    raise SystemExit('Public play now uses the full game: run full_game_web.py URL --publish')
 QA = Path('/tmp/brickblaster-qa-ids.json')
 
 
@@ -94,39 +97,6 @@ with sync_playwright() as p:
     assert size[:2] == [640,480] and abs(size[2]/size[3]-4/3) < .01, size
     page.set_viewport_size({'width': 1100, 'height': 1000})
     page.wait_for_timeout(300)
-    if PUBLISH:
-        for from_file in (False, True):
-            page.locator('#share-file-open' if from_file else '#share-level').click()
-            if from_file:
-                page.locator('#share-file').set_input_files({'name':'QA-world.lv1','mimeType':'application/octet-stream','buffer':(ROOT/'assets/levels/Blaster.lv1').read_bytes()})
-            page.locator('#share-author').fill('QA automatique')
-            title = 'QA temporaire <b>texte</b> ' + str(time.time_ns())
-            page.locator('#share-name').fill(title)
-            page.locator('#share-name').press('Space')
-            assert snapshot(page) == edited, 'HTML typing changed C document'
-            with page.expect_response(lambda r: r.request.method=='POST' and r.url.endswith('/levels')) as response:
-                page.locator('#share-publish').click()
-            result = response.value.json()
-            assert response.value.status == 201, result
-            ids = json.loads(QA.read_text()) if QA.exists() else []
-            ids.append(result['id']); QA.write_text(json.dumps(ids))
-            row = page.locator('[data-level-id="'+result['id']+'"]')
-            row.wait_for()
-            assert row.locator('td').first.inner_text() == title
-            expected = (ROOT/'assets/levels/Blaster.lv1').read_bytes() if from_file else edited
-            assert download(page, lambda: row.get_by_role('button',name='Télécharger',exact=True).click()) == expected
-            other_context = browser.new_context(viewport={'width':1000,'height':900})
-            other = other_context.new_page()
-            other.on('pageerror', lambda error: errors.append(str(error)))
-            ready(other, URL.split('?')[0]+'?level='+result['id'])
-            other.wait_for_function('document.querySelector("#library-status").textContent.includes("ouvert")')
-            assert snapshot(other, from_file) == expected
-            other.locator('[data-level-id="'+result['id']+'"] button').filter(has_text='Jouer').click()
-            other.wait_for_function('BrickEditor.state(3)===1')
-            other_context.close()
-            time.sleep(2.2)  # Respect the deployed POST route's deliberate rate limit.
-        # Return to the original bank for the documentation screenshot.
-        page.locator('#builtin').select_option('0')
     page.locator('#editor-top').scroll_into_view_if_needed()
     page.wait_for_timeout(500)
     page.screenshot(path='/tmp/brickblaster-web-editor.png')

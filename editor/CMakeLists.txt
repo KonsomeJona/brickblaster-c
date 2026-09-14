@@ -68,7 +68,7 @@ if(EMSCRIPTEN)
         "-sSTACK_SIZE=4194304" "-sFORCE_FILESYSTEM=1"
         "-sEXPORTED_RUNTIME_METHODS=['FS','ccall','HEAPF32']" "-sENVIRONMENT=web"
         "--preload-file" "${WEB_PACK}@/assets")
-    foreach(name index.html editor.js style.css community.js community-config.js)
+    foreach(name index.html editor.js style.css community.js community-config.js game-link.js)
         configure_file("web/${name}" "${name}" COPYONLY)
     endforeach()
 endif()

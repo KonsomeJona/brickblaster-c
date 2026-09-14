@@ -18,22 +18,35 @@ sont inclus : `brickblaster-c` n'est pas nécessaire pour dessiner ou tester.
 
 ## Dans le navigateur
 
-Ouvrir https://brickblaster.takohi.me/editor/index.html ou choisir **Éditeur et
-niveaux publics** sur https://konsomejona.itch.io/brickblaster.
+Ouvrir https://brickblaster.takohi.me/play/index.html ou descendre sous le jeu original sur https://konsomejona.itch.io/brickblaster.
 
 **Importer un fichier** (ou F11) ouvre le sélecteur de fichiers du navigateur.
 **Télécharger le niveau** produit un `.lvl` de 390 octets ; **Télécharger le
 monde** (ou F12) produit un `.lv0/.lv1/.lv2` de 31 200 octets. Le dessin reste
 en mémoire : télécharger un fichier avant de fermer la page.
 
-**Jouer / tester**, puis Espace, joue le dessin avec le moteur C. Tab revient
-à l'édition. Dans **Niveaux publics**, publier le niveau affiché ou uploader
-un fichier de l'ordinateur, avec un pseudo et un titre. Chaque création peut
-être téléchargée, éditée, jouée et partagée par lien. TakoHi et itch.io utilisent
-la même bibliothèque. Les titres et pseudos publiés sont publics.
+Un **niveau** (.lvl, 390 octets) est un tableau seul. Un **monde**
+(.lv0/.lv1/.lv2, 31 200 octets) contient de 1 à 80 niveaux dans l’ordre.
+La palette Espace / Arcade / Monde 3 choisit l’apparence, pas la taille du monde.
+
+**Jouer ce niveau dans le jeu** charge uniquement le tableau affiché dans le
+jeu original au-dessus. **Jouer ce monde dans le jeu** charge tous ses niveaux
+et les enchaîne jusqu’au dernier. Espace lance la balle. Le dessin reste intact.
+**Tester dans l’éditeur** (Tab) reste une prévisualisation ; Tab revient au dessin.
+
+Dans **Niveaux et mondes publics**, publier le niveau affiché, le monde complet,
+ou un fichier de l’ordinateur avec un pseudo et un titre. **Jouer le niveau**
+ou **Jouer le monde** charge la création dans le jeu au-dessus. Le sélecteur d’un
+monde permet de jouer un de ses niveaux seul. **Éditer** ouvre le fichier pour
+le modifier ; **Télécharger** enregistre ses octets. Les liens partagés chargent
+la création dans le jeu. TakoHi et itch.io utilisent la même bibliothèque.
 
 ![Éditeur web avec import, téléchargement et test](docs/web-editor.png)
 ![Test du niveau dans le navigateur](docs/web-test.png)
+
+![Jeu original puis éditeur et partage](docs/game-and-editor.png)
+
+![Monde chargé dans le jeu](docs/world-in-game.png)
 
 ## Programme natif séparé
 
@@ -250,7 +263,7 @@ python3 tests/web_smoke.py http://localhost:8080
 python3 -m unittest discover -s web/community -p 'test_*.py'
 ```
 
-Le drapeau `--publish` du parcours navigateur crée deux niveaux publics de QA.
+Le parcours `tests/full_game_web.py URL --publish` du module crée un niveau et un monde publics de QA.
 Leurs identifiants sont enregistrés dans `/tmp/brickblaster-qa-ids.json` pour
 un nettoyage administratif ciblé. Ne pas activer ce drapeau sans autorisation
 de publier sur l'API configurée. Les tests unitaires de l'API restent hors ligne.
