@@ -10,6 +10,7 @@
 #include "letterbox.h"
 #include "input_gamepad.h"
 #include "constants.h"
+#include "platform_android.h"
 #include <raylib.h>
 #include <string.h>  /* memset */
 
@@ -61,7 +62,7 @@ static double s_debounce_deadline = 0.0;
 
 int input_touch_ui_active(void) {
 #if defined(BRICKBLASTER_MOBILE)
-    return 1;                  /* phone/fold build: always touch */
+    return !platform_is_play_games_pc();
 #elif defined(PLATFORM_WEB)
     return s_web_touch_seen;   /* runtime: same page serves desktop + mobile */
 #else
@@ -139,6 +140,19 @@ void frame_input_poll(FrameInput *out, int drag_enabled, int tilt_enabled,
     out->fire_held    = IsKeyDown(KEY_SPACE) || gamepad_confirm_down();
 
 #if defined(BRICKBLASTER_MOBILE)
+    if (platform_is_play_games_pc()) {
+        /* Physical mouse: hover moves the paddle; clicks fire only in game.
+         * Do not gate this on the phone's drag preference. */
+        if (mouse_delta.x != 0.0f || mouse_delta.y != 0.0f) {
+            Vector2 cp = letterbox_screen_to_canvas(GetMousePosition());
+            out->pointer_active = 1;
+            out->pointer_game_x = cp.x;
+        }
+        if (in_game) {
+            out->fire_pressed |= out->click_pressed;
+            out->fire_held |= IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+        }
+    } else {
     /* --- Mobile touch buttons --- */
 
     /* Directional: on-screen left/right buttons (always active) */
@@ -171,6 +185,7 @@ void frame_input_poll(FrameInput *out, int drag_enabled, int tilt_enabled,
     /* Accelerometer tilt */
     if (tilt_enabled) {
         out->tilt_x = tilt_consume_x();
+    }
     }
 
 #elif defined(PLATFORM_ANDROID)

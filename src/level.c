@@ -2,10 +2,9 @@
 #include "assets.h"   /* ASSETS_BASE — same path convention as game_load_level */
 #include <string.h>
 #include <stdio.h>    /* snprintf (level_count path building) */
+#include <stdlib.h>
 #if defined(PLATFORM_ANDROID)
     #include "raylib.h"
-#else
-    #include <stdlib.h>
 #endif
 
 /* level.c - Level file loading from FILE.ASM
@@ -44,8 +43,9 @@
  * (raylib's LoadFileData wraps this). On other platforms, use fopen. */
 static unsigned char *read_file_data(const char *path, int *out_size) {
 #if defined(PLATFORM_ANDROID)
-    return LoadFileData(path, out_size);
-#else
+    /* Bundled levels use AAssetManager. Editor saves live in private storage. */
+    if (strncmp(path, "data/", 5) != 0) return LoadFileData(path, out_size);
+#endif
     FILE *f = fopen(path, "rb");
     unsigned char *buf;
     long sz;
@@ -65,7 +65,6 @@ static unsigned char *read_file_data(const char *path, int *out_size) {
     fclose(f);
     *out_size = (int)sz;
     return buf;
-#endif
 }
 
 static void free_file_data(unsigned char *data) {

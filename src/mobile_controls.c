@@ -60,6 +60,8 @@ void mobile_controls_update(void) {
     s_fire_down     = 0;
     s_game_tap_down = 0;
 
+    if (!input_touch_ui_active()) return;
+
     int count = GetTouchPointCount();
     for (int i = 0; i < count; i++) {
         Vector2 cp = to_canvas(GetTouchPosition(i));
@@ -160,6 +162,7 @@ static void draw_fire_btn(const char *label, int pressed, int enabled) {
 }
 
 void mobile_controls_draw(const char *fire_label, int fire_enabled) {
+    if (!input_touch_ui_active()) return;
     draw_rect_btn(s_left_rect,  "<", s_left_down);
     draw_rect_btn(s_right_rect, ">", s_right_down);
     draw_fire_btn(fire_label ? fire_label : "FIRE", s_fire_down, fire_enabled);

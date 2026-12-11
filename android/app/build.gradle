@@ -10,13 +10,14 @@ android {
 
     defaultConfig {
         applicationId 'me.takohi.brickblaster'
-        minSdk 21
+        // Input SDK 1.1.1 requires Android 7.0, including in the shared APK.
+        minSdk 24
         targetSdk 34
         versionCode 2
         versionName '0.2.0'
 
         ndk {
-            // x86_64 included so the game runs on emulators too.
+            // Native x86-64 for Google Play Games on PC as well as emulators.
             abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
         }
     }
@@ -76,6 +77,11 @@ android {
     }
 }
 
+dependencies {
+    implementation 'com.google.android.libraries.play.games:inputmapping:1.1.1-beta'
+    testImplementation 'junit:junit:4.13.2'
+}
+
 /* -------------------------------------------------------------------------
  * stageAssets — copy ../../assets into build/stagedAssets, converting
  * music/*.wav to OGG (libvorbis) when ffmpeg is available on PATH.
@@ -84,10 +90,7 @@ android {
  * WAVs are copied as-is and the APK is just fat (~100 MB instead of ~25 MB).
  * CI installs ffmpeg, so the published artifact always gets OGG.
  *
- * NOTE: music_manager.c currently hardcodes "music/*.wav" paths; the
- * .wav -> .ogg extension fallback is being added in a parallel change to
- * music_manager.c/audio.c. Until it lands, an OGG-only APK boots and plays
- * fine but with no music.
+ * music_manager.c/audio.c fall back from .wav paths to staged .ogg files.
  * ------------------------------------------------------------------------- */
 def repoAssets = rootProject.file('../assets')
 

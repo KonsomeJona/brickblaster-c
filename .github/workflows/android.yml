@@ -36,9 +36,20 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
 
-      - name: Build debug APK
+      - name: Build debug APK and test controls overlay
         working-directory: android
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
+
+      - name: Test Android keyboard and mouse backend
+        run: |
+          backend=$(rg --files --hidden --no-ignore android/app/.cxx | rg '/_deps/raylib-src/src/platforms/rcore_android.c$' | head -1)
+          tests/run_android_input_tests.sh "${backend%/src/platforms/rcore_android.c}" \
+            "$ANDROID_HOME/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
+
+      - name: Verify PC library is packaged
+        run: |
+          unzip -p android/app/build/outputs/apk/debug/app-debug.apk lib/x86_64/libbrickblaster.so > /tmp/brickblaster-pc.so
+          readelf -h /tmp/brickblaster-pc.so | grep 'Advanced Micro Devices X86-64'
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

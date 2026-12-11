@@ -256,8 +256,10 @@ Produces a static bundle; serve `build-web/` over HTTP (opening the
 
 ### Android
 See [`android/README.md`](android/README.md) (Gradle + NDK). The APK is
-experimental: not yet soak-tested on a physical phone, and scores and
-settings do not persist.
+experimental: not yet soak-tested on a physical phone. It includes native
+x86-64, mouse/keyboard controls and the controls overlay for
+[Google Play Games on PC](android/PLAY_GAMES_PC.md). Scores and volume settings
+use private local storage. PC emulator runtime verification is still pending.
 
 ### Build flags
 
@@ -265,7 +267,7 @@ settings do not persist.
 |---|---|---|
 | `-DTAKOHI_BRANDING=OFF` | `ON` | Strip TakoHi publisher splash at end of intro |
 | `-DGIF_RECORDER=OFF` | `ON` | Remove F12 GIF capture (reduces binary) |
-| `-DBUILD_TESTS=ON` | `OFF` | Build `bb_tests`, the headless parity suite |
+| `-DBUILD_TESTS=ON` | `OFF` | Build headless parity and PC/mobile input tests |
 
 For a 100%-vanilla build matching the 1999 release exactly:
 ```bash

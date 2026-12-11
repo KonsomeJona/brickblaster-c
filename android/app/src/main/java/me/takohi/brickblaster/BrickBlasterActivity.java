@@ -13,6 +13,8 @@ import android.os.Vibrator;
 import android.view.Surface;
 import android.view.View;
 import android.view.WindowManager;
+import com.google.android.libraries.play.games.inputmapping.Input;
+import com.google.android.libraries.play.games.inputmapping.InputMappingClient;
 
 /**
  * NativeActivity host for the raylib game (libbrickblaster.so).
@@ -34,6 +36,12 @@ public class BrickBlasterActivity extends NativeActivity implements SensorEventL
 
     private SensorManager mSensorManager;
     private Sensor mAccelerometer;
+    private static volatile boolean sPlayGamesPc;
+    private InputMappingClient mInputMappingClient;
+
+    public static boolean jniIsPlayGamesPc() {
+        return sPlayGamesPc;
+    }
 
     /** Full paddle speed at ~30 degrees of tilt (sin 30 = 0.5 g). */
     private static final float TILT_FULL_SCALE = SensorManager.GRAVITY_EARTH * 0.5f;
@@ -84,13 +92,31 @@ public class BrickBlasterActivity extends NativeActivity implements SensorEventL
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // NativeActivity starts the native thread in super.onCreate(). Publish
+        // the environment first so native initialization cannot race detection.
+        sPlayGamesPc = getPackageManager().hasSystemFeature(
+                "com.google.android.play.feature.HPE_EXPERIENCE");
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (sPlayGamesPc) {
+            mInputMappingClient = Input.getInputMappingClient(this);
+            mInputMappingClient.setInputMappingProvider(new PlayGamesInputMap(this));
+            return;
+        }
         mSensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         if (mSensorManager != null) {
             mAccelerometer = mSensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         }
         sVibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (mInputMappingClient != null) {
+            mInputMappingClient.clearInputMappingProvider();
+        }
+        sVibrator = null;
+        super.onDestroy();
     }
 
     @Override

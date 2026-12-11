@@ -1,0 +1,231 @@
+--- a/src/platforms/rcore_android.c
++++ b/src/platforms/rcore_android.c
+@@ -112,14 +112,14 @@
+     // Request to end the native activity
+     ANativeActivity_finish(app->activity);
+ 
+-    // Android ALooper_pollAll() variables
++    // Android ALooper_pollOnce() variables
+     int pollResult = 0;
+     int pollEvents = 0;
+ 
+     // Waiting for application events before complete finishing
+     while (!app->destroyRequested)
+     {
+-        while ((pollResult = ALooper_pollAll(0, NULL, &pollEvents, (void **)&platform.source)) >= 0)
++        while ((pollResult = ALooper_pollOnce(0, NULL, &pollEvents, (void **)&platform.source)) >= 0)
+         {
+             if (platform.source != NULL) platform.source->process(app, platform.source);
+         }
+@@ -483,30 +483,40 @@
+     //for (int i = 0; i < MAX_TOUCH_POINTS; i++) CORE.Input.Touch.position[i] = (Vector2){ 0, 0 };
+ 
+     // Register previous keys states
+-    // NOTE: Android supports up to 260 keys
+-    for (int i = 0; i < 260; i++)
++    // Translated raylib key codes include arrows and modifiers above 260
++    for (int i = 0; i < MAX_KEYBOARD_KEYS; i++)
+     {
+         CORE.Input.Keyboard.previousKeyState[i] = CORE.Input.Keyboard.currentKeyState[i];
+         CORE.Input.Keyboard.keyRepeatInFrame[i] = 0;
+     }
+ 
+-    // Android ALooper_pollAll() variables
++    // Physical mouse state advances even in frames without motion events.
++    CORE.Input.Mouse.previousPosition = CORE.Input.Mouse.currentPosition;
++    for (int i = 0; i < MAX_MOUSE_BUTTONS; i++)
++        CORE.Input.Mouse.previousButtonState[i] = CORE.Input.Mouse.currentButtonState[i];
++    CORE.Input.Mouse.previousWheelMove = CORE.Input.Mouse.currentWheelMove;
++    CORE.Input.Mouse.currentWheelMove = (Vector2){ 0 };
++
++    // Android ALooper_pollOnce() variables
+     int pollResult = 0;
+     int pollEvents = 0;
+ 
+     // Poll Events (registered events)
+     // NOTE: Activity is paused if not enabled (platform.appEnabled)
+-    while ((pollResult = ALooper_pollAll(platform.appEnabled? 0 : -1, NULL, &pollEvents, (void**)&platform.source)) >= 0)
+-    {
+-        // Process this event
+-        if (platform.source != NULL) platform.source->process(platform.app, platform.source);
+-
+-        // NOTE: Never close window, native activity is controlled by the system!
++    while (true)
++    {
++        pollResult = ALooper_pollOnce(platform.appEnabled? 0 : -1, NULL, &pollEvents, (void**)&platform.source);
++        if (pollResult >= 0 && platform.source != NULL)
++            platform.source->process(platform.app, platform.source);
++
+         if (platform.app->destroyRequested != 0)
+         {
+-            //CORE.Window.shouldClose = true;
+-            //ANativeActivity_finish(platform.app->activity);
+-        }
++            CORE.Window.shouldClose = true;
++            break;
++        }
++        // A wake/callback while suspended is not permission to draw. Wait
++        // for RESUME and window focus; drain pending events while active.
++        if (pollResult == ALOOPER_POLL_ERROR || (platform.appEnabled && pollResult < 0)) break;
+     }
+ }
+ 
+@@ -575,7 +585,7 @@
+ 
+     TRACELOG(LOG_INFO, "PLATFORM: ANDROID: Initialized successfully");
+ 
+-    // Android ALooper_pollAll() variables
++    // Android ALooper_pollOnce() variables
+     int pollResult = 0;
+     int pollEvents = 0;
+ 
+@@ -583,7 +593,7 @@
+     while (!CORE.Window.ready)
+     {
+         // Process events loop
+-        while ((pollResult = ALooper_pollAll(0, NULL, &pollEvents, (void**)&platform.source)) >= 0)
++        while ((pollResult = ALooper_pollOnce(0, NULL, &pollEvents, (void**)&platform.source)) >= 0)
+         {
+             // Process this event
+             if (platform.source != NULL) platform.source->process(platform.app, platform.source);
+@@ -745,6 +755,9 @@
+ }
+ 
+ // ANDROID: Process activity lifecycle commands
++static bool bbAndroidResumed = false;
++static bool bbAndroidHasFocus = false;
++
+ static void AndroidCommandCallback(struct android_app *app, int32_t cmd)
+ {
+     switch (cmd)
+@@ -753,7 +766,6 @@
+         {
+             //rendering = true;
+         } break;
+-        case APP_CMD_RESUME: break;
+         case APP_CMD_INIT_WINDOW:
+         {
+             if (app->window != NULL)
+@@ -845,18 +857,41 @@
+                 }
+             }
+         } break;
++        case APP_CMD_RESUME:
++        {
++            bbAndroidResumed = true;
++            platform.appEnabled = bbAndroidHasFocus;
++        } break;
+         case APP_CMD_GAINED_FOCUS:
+         {
+-            platform.appEnabled = true;
++            bbAndroidHasFocus = true;
++            platform.appEnabled = bbAndroidResumed;
+             CORE.Window.flags &= ~FLAG_WINDOW_UNFOCUSED;
+             //ResumeMusicStream();
+         } break;
+-        case APP_CMD_PAUSE: break;
++        case APP_CMD_PAUSE:
++            bbAndroidResumed = false;
++        // Pause is also delivered when the Play Games controls overlay opens.
++        // Fall through to clear input, including keys released outside the game.
+         case APP_CMD_LOST_FOCUS:
+         {
+             platform.appEnabled = false;
+-            CORE.Window.flags |= FLAG_WINDOW_UNFOCUSED;
+-            //PauseMusicStream();
++            if (cmd == APP_CMD_LOST_FOCUS)
++            {
++                bbAndroidHasFocus = false;
++                CORE.Window.flags |= FLAG_WINDOW_UNFOCUSED;
++            }
++            memset(CORE.Input.Keyboard.currentKeyState, 0, sizeof(CORE.Input.Keyboard.currentKeyState));
++            memset(CORE.Input.Keyboard.previousKeyState, 0, sizeof(CORE.Input.Keyboard.previousKeyState));
++            CORE.Input.Keyboard.keyPressedQueueCount = 0;
++            CORE.Input.Keyboard.charPressedQueueCount = 0;
++            memset(CORE.Input.Mouse.currentButtonState, 0, sizeof(CORE.Input.Mouse.currentButtonState));
++            memset(CORE.Input.Mouse.previousButtonState, 0, sizeof(CORE.Input.Mouse.previousButtonState));
++            memset(CORE.Input.Touch.currentTouchState, 0, sizeof(CORE.Input.Touch.currentTouchState));
++            memset(CORE.Input.Touch.previousTouchState, 0, sizeof(CORE.Input.Touch.previousTouchState));
++            memset(CORE.Input.Gamepad.currentButtonState, 0, sizeof(CORE.Input.Gamepad.currentButtonState));
++            memset(CORE.Input.Gamepad.axisState, 0, sizeof(CORE.Input.Gamepad.axisState));
++            CORE.Input.Touch.pointCount = 0;
+         } break;
+         case APP_CMD_TERM_WINDOW:
+         {
+@@ -922,6 +957,8 @@
+ }
+ 
+ // ANDROID: Get input events
++#include "android_keyboard.h"
++
+ static int32_t AndroidInputCallback(struct android_app *app, AInputEvent *event)
+ {
+     // If additional inputs are required check:
+@@ -933,6 +970,20 @@
+ 
+     if (type == AINPUT_EVENT_TYPE_MOTION)
+     {
++        if ((source & AINPUT_SOURCE_MOUSE) == AINPUT_SOURCE_MOUSE)
++        {
++            int action = AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK;
++            int buttons = AMotionEvent_getButtonState(event);
++            CORE.Input.Mouse.currentPosition = (Vector2){ AMotionEvent_getX(event, 0), AMotionEvent_getY(event, 0) };
++            CORE.Input.Mouse.currentButtonState[MOUSE_BUTTON_LEFT] = !!(buttons & AMOTION_EVENT_BUTTON_PRIMARY);
++            CORE.Input.Mouse.currentButtonState[MOUSE_BUTTON_RIGHT] = !!(buttons & AMOTION_EVENT_BUTTON_SECONDARY);
++            CORE.Input.Mouse.currentButtonState[MOUSE_BUTTON_MIDDLE] = !!(buttons & AMOTION_EVENT_BUTTON_TERTIARY);
++            if (action == AMOTION_EVENT_ACTION_CANCEL)
++                memset(CORE.Input.Mouse.currentButtonState, 0, sizeof(CORE.Input.Mouse.currentButtonState));
++            if (action == AMOTION_EVENT_ACTION_SCROLL)
++                CORE.Input.Mouse.currentWheelMove.y += AMotionEvent_getAxisValue(event, AMOTION_EVENT_AXIS_VSCROLL, 0);
++            return 1; // Hover is never a touch or a click.
++        }
+         if (((source & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK) ||
+             ((source & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD))
+         {
+@@ -1016,17 +1067,26 @@
+             return 1; // Handled gamepad button
+         }
+ 
+-        // Save current button and its state
+-        // NOTE: Android key action is 0 for down and 1 for up
+-        if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN)
+-        {
+-            CORE.Input.Keyboard.currentKeyState[keycode] = 1;   // Key down
+-
+-            CORE.Input.Keyboard.keyPressedQueue[CORE.Input.Keyboard.keyPressedQueueCount] = keycode;
+-            CORE.Input.Keyboard.keyPressedQueueCount++;
+-        }
+-        else if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_MULTIPLE) CORE.Input.Keyboard.keyRepeatInFrame[keycode] = 1;
+-        else CORE.Input.Keyboard.currentKeyState[keycode] = 0;  // Key up
++        int key = bb_android_key(keycode);
++        if (key > KEY_NULL && key < MAX_KEYBOARD_KEYS)
++        {
++            int action = AKeyEvent_getAction(event);
++            if (action == AKEY_EVENT_ACTION_DOWN)
++            {
++                if (!CORE.Input.Keyboard.currentKeyState[key] &&
++                    CORE.Input.Keyboard.keyPressedQueueCount < MAX_KEY_PRESSED_QUEUE)
++                    CORE.Input.Keyboard.keyPressedQueue[CORE.Input.Keyboard.keyPressedQueueCount++] = key;
++                CORE.Input.Keyboard.currentKeyState[key] = 1;
++                CORE.Input.Keyboard.keyRepeatInFrame[key] = AKeyEvent_getRepeatCount(event) > 0;
++                // High-score names use ASCII. Translate printable physical keys,
++                // independently of raylib's key constants, into the character queue.
++                int ch = bb_android_char(key, AKeyEvent_getMetaState(event));
++                if (ch && CORE.Input.Keyboard.charPressedQueueCount < MAX_CHAR_PRESSED_QUEUE)
++                    CORE.Input.Keyboard.charPressedQueue[CORE.Input.Keyboard.charPressedQueueCount++] = ch;
++            }
++            else if (action == AKEY_EVENT_ACTION_UP)
++                CORE.Input.Keyboard.currentKeyState[key] = 0;
++        }
+ 
+         if (keycode == AKEYCODE_POWER)
+         {
+@@ -1048,7 +1108,7 @@
+             return 0;
+         }
+ 
+-        return 0;
++        return key != KEY_NULL;
+     }
+ 
+     // Register touch points count

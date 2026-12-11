@@ -50,10 +50,15 @@ FetchContent_Declare(
     GIT_REPOSITORY https://github.com/raysan5/raylib.git
     GIT_TAG 5.0
     GIT_SHALLOW TRUE
+    PATCH_COMMAND ${CMAKE_COMMAND}
+        -DSOURCE=<SOURCE_DIR>
+        -DPATCH=${REPO_ROOT}/android/patches/raylib-5.0-pc-input.patch
+        -P ${REPO_ROOT}/android/patches/apply.cmake
 )
 set(PLATFORM "Android" CACHE STRING "" FORCE)
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(raylib)
+target_include_directories(raylib PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Custom frame control: main.c calls PollInputEvents()/SwapScreenBuffer()
 # itself (same contract as the desktop build).
@@ -111,8 +116,10 @@ add_library(brickblaster SHARED
     # (they came from the author's private overlay). Implementation lives
     # here; the prototypes are force-included below so src/ stays untouched.
     ${CMAKE_CURRENT_SOURCE_DIR}/platform_vibrate_android.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/platform_android.c
 )
-target_include_directories(brickblaster PRIVATE ${SRC})
+target_include_directories(brickblaster PRIVATE ${SRC}
+    "${ANDROID_NDK}/sources/android/native_app_glue")
 target_compile_options(brickblaster PRIVATE
     "-include" "${CMAKE_CURRENT_SOURCE_DIR}/platform_vibrate.h")
 target_link_libraries(brickblaster raylib android log)

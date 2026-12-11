@@ -28,7 +28,11 @@ Requirements: JDK 17, Android SDK with NDK `26.1.10909125` and CMake
 `3.22.1` (Gradle installs them via the SDK manager if licenses are
 accepted). First build fetches raylib 5.0 from GitHub (FetchContent).
 
-ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64` (emulator).
+ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64` (Google Play Games on PC and emulators).
+Minimum Android version: 7.0/API 24, required by Google's Input SDK.
+
+See [Google Play Games on PC](PLAY_GAMES_PC.md) for the PC input integration,
+automated checks, and runtime acceptance steps.
 
 ## Assets & music
 
@@ -55,10 +59,9 @@ built before that fallback boots fine but plays no music.
 - The APK **compiles and packages**; it has not yet been soak-tested on a
   physical phone. Lifecycle (home/back/rotate), audio focus, and pause
   behaviour are untested.
-- High scores and settings (`data/blaster.scr`, `data/blaster.cfg`,
-  `data/blaster.usr`) are opened with plain `fopen` relative paths — on
-  Android these files won't resolve, so scores/settings will not persist
-  until the paths are routed to the app's internal storage.
+- High scores, volume settings and editor levels now use private internal
+  storage. Scores/settings are also saved on suspension; persistence across
+  Android process death still needs the runtime check in the PC guide.
 - Touch controls (`src/mobile_controls.c`), drag, and accelerometer tilt
   are wired but untuned on real hardware.
 

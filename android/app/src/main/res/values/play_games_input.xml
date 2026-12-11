@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pc_gameplay">Game</string>
+    <string name="pc_left">Move left</string>
+    <string name="pc_right">Move right</string>
+    <string name="pc_fire">Launch ball / fire</string>
+    <string name="pc_pause">Pause / resume</string>
+    <string name="pc_back">Pause / back / exit</string>
+    <string name="pc_menus">Menus and high scores</string>
+    <string name="pc_up">Up / previous character</string>
+    <string name="pc_down">Down / next character</string>
+    <string name="pc_confirm">Confirm</string>
+    <string name="pc_erase">Erase character</string>
+    <string name="pc_player_two">Player 2 (keyboard mode)</string>
+    <string name="pc_p2_left">Player 2 left</string>
+    <string name="pc_p2_right">Player 2 right</string>
+    <string name="pc_p2_fire">Player 2 fire</string>
+    <string name="pc_editor">Level editor</string>
+    <string name="pc_red">Brick color 1</string>
+    <string name="pc_green">Brick color 2</string>
+    <string name="pc_blue">Brick color 3</string>
+    <string name="pc_grey">Brick color 4</string>
+    <string name="pc_normal">Normal brick</string>
+    <string name="pc_multi">Multi-hit brick</string>
+    <string name="pc_solid">Unbreakable brick</string>
+    <string name="pc_transparent">Transparent brick</string>
+    <string name="pc_teleport">Teleport brick</string>
+    <string name="pc_damage_up">Increase hit points</string>
+    <string name="pc_damage_down">Decrease hit points</string>
+    <string name="pc_next_level">Next level</string>
+    <string name="pc_previous_level">Previous level</string>
+    <string name="pc_save">Save level</string>
+    <string name="pc_load">Load level</string>
+    <string name="pc_clear">Clear level</string>
+    <string name="pc_copy">Copy level</string>
+    <string name="pc_mouse">Mouse</string>
+    <string name="pc_move_mouse">Move paddle / point</string>
+    <string name="pc_click">Select / launch ball / place brick</string>
+    <string name="pc_right_click">Erase brick</string>
+</resources>

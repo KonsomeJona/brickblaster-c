@@ -6,6 +6,8 @@
     <!-- Tilt control is optional (touch buttons + drag always work) -->
     <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.faketouch" android:required="false" />
+    <uses-feature android:name="android.hardware.type.pc" android:required="false" />
 
     <!-- Haptics (platform_vibrate in game.c) -->
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -15,6 +17,7 @@
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="true"
         android:isGame="true"
+        android:appCategory="game"
         android:hasCode="true">
 
         <!-- NativeActivity subclass: adds the accelerometer -> jniConsumeTiltX

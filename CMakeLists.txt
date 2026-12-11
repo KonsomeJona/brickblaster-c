@@ -164,4 +164,24 @@ if(BUILD_TESTS)
     add_test(NAME parity
              COMMAND bb_tests
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+    add_executable(bb_pc_input_tests tests/test_pc_input.c
+        src/input_frame.c src/mobile_controls.c)
+    target_include_directories(bb_pc_input_tests PRIVATE src "${raylib_SOURCE_DIR}/src")
+    target_compile_definitions(bb_pc_input_tests PRIVATE PLATFORM_ANDROID BRICKBLASTER_MOBILE)
+    # Input is exercised with fake devices; discard unused rendering/debounce
+    # functions so this target needs neither a window nor the Android runtime.
+    if(MSVC)
+        target_compile_options(bb_pc_input_tests PRIVATE /Gy /UNDEBUG)
+        target_link_options(bb_pc_input_tests PRIVATE /OPT:REF)
+    else()
+        target_compile_options(bb_pc_input_tests PRIVATE -ffunction-sections -fdata-sections -UNDEBUG)
+        if(APPLE)
+            target_link_options(bb_pc_input_tests PRIVATE -Wl,-dead_strip)
+        else()
+            target_link_options(bb_pc_input_tests PRIVATE -Wl,--gc-sections)
+        endif()
+        target_link_libraries(bb_pc_input_tests m)
+    endif()
+    add_test(NAME pc_input COMMAND bb_pc_input_tests)
 endif()

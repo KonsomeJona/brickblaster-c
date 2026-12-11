@@ -44,6 +44,7 @@
 #include <time.h>
 #include "assets.h"
 #include "audio.h"
+#include "platform_android.h"
 
 #if defined(PLATFORM_WEB)
     #include <emscripten/emscripten.h>
@@ -94,6 +95,18 @@ static EditorState        editor_state;
 static MusicManager       music;
 static Hiscores           hiscores;
 static GameConfig         cfg;             /* P1-ASM-23: Blaster.cfg overrides. */
+
+#if defined(PLATFORM_ANDROID)
+/* Android may kill a background activity without returning from the main
+ * loop. Save on suspension, while the native thread still owns game state. */
+static void android_lifecycle(int active) {
+    SetMasterVolume(active ? 1.0f : 0.0f);
+    if (!active) {
+        hiscore_save(&hiscores, "data/blaster.scr");
+        settings_save_usr(state.music_volume, state.sfx_volume, "data/blaster.usr");
+    }
+}
+#endif
 
 static int                game_over_timer = 0;
 /* Frame counter for the "play again" overlay after losing a life.
@@ -230,7 +243,7 @@ static void UpdateDrawFrame(void) {
 #if defined(BRICKBLASTER_MOBILE)
     /* Foldable cover screen or unexpected portrait layout — pause everything
      * and show an "unfold" message. Resumes automatically when unfolded. */
-    if (is_screen_too_small()) {
+    if (input_touch_ui_active() && is_screen_too_small()) {
         BeginDrawing();
         draw_unfold_screen();
         FINISH_DRAWING();
@@ -297,6 +310,11 @@ static void UpdateDrawFrame(void) {
         frame_input_poll(&fi, state.drag_enabled, state.tilt_enabled,
                          state.button_speed, state.tilt_speed,
                          0, in_game, p2_keyboard);
+#if defined(PLATFORM_ANDROID)
+        if (platform_android_consume_pause() && in_game &&
+            state.game_mode != STATE_PAUSED)
+            fi.pause_pressed = 1;
+#endif
 
         /* Poll P2 input when multiplayer active. */
         if (state.nbs_player > 1) {
@@ -854,6 +872,7 @@ int main(void) {
 
 #if defined(PLATFORM_ANDROID)
     InitWindow(0, 0, "Blaster");
+    platform_android_init();
 #else
 #if !defined(PLATFORM_WEB)
     /* Resizable window: letterbox.h projects the 640x480 canvas onto any
@@ -984,6 +1003,10 @@ int main(void) {
     state.game_mode = STATE_INTRO_ORIGINAL;  /* TakoHi slide is at the END */
 #endif
 
+    #if defined(PLATFORM_ANDROID)
+    platform_android_set_lifecycle_handler(android_lifecycle);
+    #endif
+
     /* ---------------------------------------------------------------
      * Main Loop
      * MAIN.ASM:60-128 - state machine
@@ -1010,6 +1033,11 @@ int main(void) {
              * This guarantees fresh input before any logic and eliminates the
              * double-click bug caused by PollInputEvents inside EndDrawing. */
             PollInputEvents();
+#if defined(PLATFORM_ANDROID)
+            /* Android can destroy the activity while the event loop waits
+             * for focus. Do not draw into its detached surface. */
+            if (WindowShouldClose()) break;
+#endif
             UpdateDrawFrame();
             SwapScreenBuffer();
 
