@@ -56,11 +56,15 @@ void tilt_input_init(void *android_app_ptr)
     }
 
     s_class = (*env)->NewGlobalRef(env, cls);
+    (*env)->DeleteLocalRef(env, cls);
 
     s_consume_tilt = (*env)->GetStaticMethodID(env, s_class,
                          "jniConsumeTiltX", "()F");
 
     if (!s_consume_tilt) {
+        /* NoSuchMethodError is now pending: clear it, or the next JNI call
+         * on this thread aborts the process. */
+        (*env)->ExceptionClear(env);
         LOGE("tilt_input_init: jniConsumeTiltX not found");
         return;
     }
@@ -80,7 +84,9 @@ float tilt_consume_x(void)
     (*s_jvm)->AttachCurrentThread(s_jvm, &env, NULL);
     if (!env) return 0.0f;
 
-    return (*env)->CallStaticFloatMethod(env, s_class, s_consume_tilt);
+    float v = (*env)->CallStaticFloatMethod(env, s_class, s_consume_tilt);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return 0.0f; }
+    return v;
 }
 
 #endif /* BRICKBLASTER_MOBILE */

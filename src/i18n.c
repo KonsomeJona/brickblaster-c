@@ -746,7 +746,7 @@ const char *i18n(StringId id) {
 
 int i18n_draw_fit(const char *text, int cx, int cy, int max_width,
                   int max_fs, int min_fs, unsigned int color_rgba) {
-    Color c = *(Color *)&color_rgba;
+    Color c = GetColor(color_rgba);   /* 0xRRGGBBAA, no type punning */
     int fs = max_fs;
     int tw = MeasureText(text, fs);
     while (tw > max_width && fs > min_fs) {
@@ -787,17 +787,28 @@ void i18n_detect_android(void *android_app_ptr) {
     if (!env) return;
 
     /* java.util.Locale.getDefault().getLanguage() */
+    /* Every failed JNI lookup/call leaves a pending Java exception; clear it
+     * before returning, or the next JNI call on this thread aborts. Local
+     * references are released: this thread is never detached. */
     jclass locale_cls = (*env)->FindClass(env, "java/util/Locale");
-    if (!locale_cls) return;
+    if (!locale_cls) { (*env)->ExceptionClear(env); return; }
     jmethodID get_default = (*env)->GetStaticMethodID(env, locale_cls,
         "getDefault", "()Ljava/util/Locale;");
-    jmethodID get_lang = (*env)->GetMethodID(env, locale_cls,
-        "getLanguage", "()Ljava/lang/String;");
-    if (!get_default || !get_lang) return;
+    jmethodID get_lang = get_default ? (*env)->GetMethodID(env, locale_cls,
+        "getLanguage", "()Ljava/lang/String;") : NULL;
+    if (!get_default || !get_lang) {
+        (*env)->ExceptionClear(env);
+        (*env)->DeleteLocalRef(env, locale_cls);
+        return;
+    }
 
     jobject locale = (*env)->CallStaticObjectMethod(env, locale_cls, get_default);
+    (*env)->DeleteLocalRef(env, locale_cls);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); locale = NULL; }
     if (!locale) return;
     jstring jlang = (jstring)(*env)->CallObjectMethod(env, locale, get_lang);
+    (*env)->DeleteLocalRef(env, locale);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); jlang = NULL; }
     if (!jlang) return;
 
     const char *lang = (*env)->GetStringUTFChars(env, jlang, NULL);
@@ -812,6 +823,7 @@ void i18n_detect_android(void *android_app_ptr) {
                             "i18n: device language=%s → lang_id=%d", lang, s_lang);
         (*env)->ReleaseStringUTFChars(env, jlang, lang);
     }
+    (*env)->DeleteLocalRef(env, jlang);
 }
 #else
 void i18n_detect_android(void *p) { (void)p; }

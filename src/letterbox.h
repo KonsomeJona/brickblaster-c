@@ -16,6 +16,12 @@ typedef struct {
 
 /* Compute letterbox scale and offset for the current window size. */
 static inline Letterbox letterbox_get(int win_w, int win_h) {
+    /* A 0-px window or canvas (hidden web canvas) would give scale 0 and a
+     * division by zero in letterbox_to_canvas. Treat it as 1:1. */
+    if (win_w <= 0 || win_h <= 0) {
+        Letterbox none = { 1.0f, 0.0f, 0.0f };
+        return none;
+    }
     float sx = (float)win_w / SCREEN_W;
     float sy = (float)win_h / SCREEN_H;
     float s  = (sx < sy) ? sx : sy;
