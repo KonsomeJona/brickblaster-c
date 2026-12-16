@@ -54,10 +54,18 @@ void settings_defaults(GameConfig *cfg);
  * Returns 1 on success, 0 if file missing or unreadable. */
 int settings_load_cfg(GameConfig *cfg, const char *path);
 
+/* Same parser on a NUL-terminated text already in memory (used with raylib's
+ * LoadFileText, which reads APK assets on Android). Returns 1. */
+int settings_parse_cfg(GameConfig *cfg, const char *text);
+
 /* Load persisted volumes from .usr. Two bytes, each a level 0..64 —
  * FILE.ASM:815-816  User_Volume db 32 / User_Volume_Sfx db 64.
  * Returns 1 on success, 0 on missing/bad file. */
 int settings_load_usr(int *volume, int *volume_sfx, const char *path);
+
+/* Same decoding on bytes already in memory (n must be >= 2). */
+int settings_parse_usr(int *volume, int *volume_sfx,
+                       const unsigned char *bytes, int n);
 
 /* Save current volumes to .usr (2 bytes, 0..64).  Returns 1 on success. */
 int settings_save_usr(int volume, int volume_sfx, const char *path);

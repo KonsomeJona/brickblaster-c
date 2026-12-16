@@ -77,6 +77,7 @@ add_executable(brickblaster
     src/input_frame.c
     src/i18n.c
     src/settings.c
+    src/paths.c
     $<$<BOOL:${GIF_RECORDER}>:src/gif_recorder.c>
     src/screen_editor.c
     $<$<PLATFORM_ID:Windows>:src/brickblaster.rc>
@@ -107,7 +108,7 @@ if(EMSCRIPTEN)
     # Emit brickblaster.html (+ .js/.wasm/.data) through our shell page.
     set_target_properties(brickblaster PROPERTIES
         SUFFIX ".html"
-        LINK_DEPENDS "${CMAKE_SOURCE_DIR}/web/shell.html")
+        LINK_DEPENDS "${CMAKE_SOURCE_DIR}/web/shell.html;${CMAKE_SOURCE_DIR}/web/idbfs-pre.js")
 
     # No ASYNCIFY: the main loop is handed to emscripten_set_main_loop with
     # simulate_infinite_loop=1, so main() unwinds cleanly to the browser —
@@ -121,9 +122,13 @@ if(EMSCRIPTEN)
         "-sSTACK_SIZE=1048576"
         "SHELL:--shell-file ${CMAKE_SOURCE_DIR}/web/shell.html"
         "SHELL:--preload-file ${WEB_ASSETS_DIR}@assets"
-        # data/ ships blaster.cfg/.scr/.usr defaults; hiscore/settings writes
-        # land in MEMFS (lost on reload — no IDBFS persistence wired yet).
+        # data/ ships the read-only blaster.cfg / default blaster.usr.
         "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/data@data"
+        # Saves (blaster.scr / blaster.usr) go to /save, an IDBFS mount kept
+        # in IndexedDB so they survive a reload (src/paths.c). The pre-js
+        # mounts it and loads it before main() runs.
+        "-lidbfs.js"
+        "SHELL:--pre-js ${CMAKE_SOURCE_DIR}/web/idbfs-pre.js"
     )
 endif()
 

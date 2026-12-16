@@ -256,15 +256,15 @@ Produces a static bundle; serve `build-web/` over HTTP (opening the
 
 ### Android
 See [`android/README.md`](android/README.md) (Gradle + NDK). The APK is
-experimental: not yet soak-tested on a physical phone, and scores and
-settings do not persist.
+experimental: not yet soak-tested on a physical phone. Scores and volumes
+are written to the app's internal storage (not yet verified on a device).
 
 ### Build flags
 
 | Flag | Default | Effect |
 |---|---|---|
 | `-DTAKOHI_BRANDING=OFF` | `ON` | Strip TakoHi publisher splash at end of intro |
-| `-DGIF_RECORDER=OFF` | `ON` | Remove F12 GIF capture (reduces binary) |
+| `-DGIF_RECORDER=OFF` | `ON` | Remove F12 GIF capture (reduces binary). While recording, each captured frame is read back from the GPU and encoded on the game thread, so the game slows down until F12 is pressed again |
 | `-DBUILD_TESTS=ON` | `OFF` | Build `bb_tests`, the headless parity suite |
 
 For a 100%-vanilla build matching the 1999 release exactly:
@@ -308,9 +308,11 @@ assets/
                   40 real levels then 0xFF padding)
   backgrounds/    Menu / hiscore backgrounds
 data/
-  blaster.cfg     Optional runtime config override (mirrors ASM Blaster.cfg)
-  blaster.scr     High scores (persistent, XOR-encoded)
-  blaster.usr     Volume settings (2 bytes, per FILE.ASM:813)
+  blaster.cfg     Game balance read at start (the 1999 Blaster.cfg) —
+                  shipped in every release archive, the APK and the web bundle
+  blaster.scr     High scores (XOR-encoded) — written to the save folder
+  blaster.usr     Volume settings (2 bytes, per FILE.ASM:813) — default
+                  shipped here, current value written to the save folder
 third_party/
   gif.h           Public-domain header-only GIF encoder (for F12 recorder)
 audit-2026-08-13-parity.md   Full ASM parity audit, August 2026
@@ -336,6 +338,26 @@ section 5, the following prominent modifications were made in 2026:
   looped WAV streams played via raylib's `MusicStream`.
 - File I/O: level/high-score/config files kept byte-compatible with
   the 1999 format; launcher paths adapted to modern OS conventions.
+- Save folder (`src/paths.c`): the 1999 game wrote `Blaster.scr` and
+  `Blaster.usr` in its own folder. The port does the same when `data/`
+  next to the executable is writable; otherwise it uses
+  `%APPDATA%\BrickBlaster` (Windows),
+  `~/Library/Application Support/BrickBlaster` (macOS) or
+  `$XDG_DATA_HOME/brickblaster` / `~/.local/share/brickblaster` (Linux).
+  Android writes to the app's internal storage; the web build keeps them in
+  the browser's IndexedDB (an IDBFS mount at `/save`, `web/idbfs-pre.js`).
+  On the web and Android, where the game is closed without running its
+  exit code, the volumes are saved half a second after they stop changing
+  instead of at exit (`MAIN.ASM:1372`).
+- `Blaster.cfg`: `Mouse_Speed` is read but unused (the mouse drives the
+  paddle by absolute position, not by the relative counters of
+  `MOUSE.ASM:229-281`), and `Editor_Flag` is not read (the 1999 in-game
+  editor and debug keys are not part of this port; the level editor is the
+  separate program under `editor/`). Values outside the ranges written in
+  the file (`Time_Between_Option`, `Freq_Change_Speed` or `Extra_Life` at
+  0, a difficulty whose 24 `Freq_Option_*` are all 0) fall back to the
+  compiled defaults instead of reproducing the 1999 behaviour (an option
+  or a bonus life on every frame, or an endless loop in `random_options`).
 - Optional compile-time additions (both OFF for vanilla builds):
   - `TAKOHI_BRANDING` — publisher splash slide at end of intro.
   - `GIF_RECORDER` — F12 in-game GIF capture for demo recording.

@@ -100,6 +100,7 @@ add_library(brickblaster SHARED
     ${SRC}/input_frame.c
     ${SRC}/i18n.c
     ${SRC}/settings.c
+    ${SRC}/paths.c
     ${SRC}/gif_recorder.c
     ${SRC}/screen_editor.c
     # Android-only input glue (not in the root/desktop source list)

@@ -70,6 +70,7 @@ extern void editor_bind_assets(Assets *a);
 #include "input_frame.h"
 #include "demo.h"
 #include "settings.h"
+#include "paths.h"
 #include <stdio.h>
 
 /* -----------------------------------------------------------------------
@@ -181,9 +182,17 @@ static void init_game_session(void) {
      *   mov current_level,eax
      * get_random(N) returns 0..N INCLUSIVE (MAIN.ASM:5103-5127: masks then
      * rejects while eax > N), so dec/get_random/inc yields a level in
-     * 1..level_number (1..40). Normal play always starts on level 1. */
+     * 1..level_number (1..40). Normal play starts on Start_Level. */
     {
-        int start_level = 1;
+        /* MAIN.ASM:1001-1002  mov eax,start_level / mov current_level,eax —
+         * Start_Level from Blaster.cfg (FILE.ASM:953-955), 1 by default.
+         * Clamped to the world's levels: the ASM does not check it. */
+        int start_level = cfg.start_level;
+        {
+            int n = level_count(game.world);
+            if (start_level < 1) start_level = 1;
+            if (n > 0 && start_level > n) start_level = n;
+        }
         if (state.demo_flag) {
             int n = level_count(game.world);
             if (n > 0) start_level = asm_get_random(n - 1) + 1;
@@ -274,6 +283,33 @@ static void UpdateDrawFrame(void) {
         music_manager_set_volume(&music, state.music_volume);
         prev_music_volume = state.music_volume;
     }
+#if defined(PLATFORM_WEB) || defined(PLATFORM_ANDROID)
+    /* The web page and the Android process are closed without running the
+     * exit code below main loop, so Write_Config_User (MAIN.ASM:1372, at
+     * exit) never happens there. Save the volumes once they have stopped
+     * changing for half a second instead. */
+    {
+        static int saved_m = -2, saved_s = -2, last_m, last_s, settle = 0;
+        if (saved_m == -2) {
+            saved_m = last_m = state.music_volume;
+            saved_s = last_s = state.sfx_volume;
+        }
+        if (state.music_volume != last_m || state.sfx_volume != last_s) {
+            last_m = state.music_volume;   /* still moving: restart the wait */
+            last_s = state.sfx_volume;
+            settle = 0;
+        } else if (last_m != saved_m || last_s != saved_s) {
+            if (++settle >= 30) {
+                if (settings_save_usr(state.music_volume, state.sfx_volume,
+                                      paths_save("blaster.usr")))
+                    paths_flush();
+                saved_m = last_m;
+                saved_s = last_s;
+                settle = 0;
+            }
+        }
+    }
+#endif
 
     /* Update music based on current state (BEFORE music_manager_update) */
     screen_update_music(&state, &music);
@@ -807,6 +843,9 @@ static void UpdateDrawFrame(void) {
         int ww = GetScreenWidth();
         DrawCircle(ww - 22, 22, 8, (Color){220, 40, 40, 255});
         DrawText("REC", ww - 52, 16, 14, (Color){220, 40, 40, 255});
+        /* Drawn after FINISH_DRAWING(): flush it now, or it stays in the
+         * batch until the next frame's ClearBackground wipes it. */
+        rlDrawRenderBatchActive();
     }
 
 #if defined(PLATFORM_WEB)
@@ -848,8 +887,14 @@ int main(void) {
     /* MSIX/Start-menu activation hands us an arbitrary CWD (typically
      * C:\WINDOWS\system32). Anchor CWD on the exe directory so relative
      * "assets/..." paths resolve to the install layout. Must run before
-     * InitWindow because the window icon load already reads from assets/. */
-    ChangeDirectory(GetApplicationDirectory());
+     * InitWindow because the window icon load already reads from assets/.
+     * Only when assets/ is actually there: a local non-MSVC build leaves the
+     * binary in build/ without assets/, and the README runs it from the repo
+     * root (./build/brickblaster), whose CWD already has assets/ and data/. */
+    {
+        const char *app_dir = GetApplicationDirectory();
+        if (DirectoryExists(TextFormat("%sassets", app_dir))) ChangeDirectory(app_dir);
+    }
 #endif
 
 #if defined(PLATFORM_ANDROID)
@@ -952,9 +997,15 @@ int main(void) {
     /* Initialize music manager */
     music_manager_init(&music);
 
-    /* Load high scores from file */
+    /* Save folder: data/ next to the exe when writable, else a per-user
+     * folder; Android internal storage; IDBFS on the web (paths.h). */
+    paths_init();
+
+    /* Load high scores from file. A record table left in a read-only data/
+     * (older install) is still picked up when the save folder has none. */
     hiscore_init_defaults(&hiscores);
-    hiscore_load(&hiscores, "data/blaster.scr");
+    if (hiscore_load(&hiscores, paths_save("blaster.scr")) != 0)
+        (void)hiscore_load(&hiscores, paths_shipped("blaster.scr"));
 
     /* P1-ASM-23: load the ASM-style Blaster.cfg text file if present.
      * We look in the data/ folder — mirror of the 1999 game folder.
@@ -962,7 +1013,14 @@ int main(void) {
      * (rolled back with the modern-UI settings system), so we reclaim the
      * canonical filename and match the 1999 DOS build exactly. */
     settings_defaults(&cfg);
-    (void)settings_load_cfg(&cfg, "data/blaster.cfg");
+    {
+        /* LoadFileText: plain file on desktop/web, APK asset on Android. */
+        char *cfg_text = LoadFileText(paths_shipped("blaster.cfg"));
+        if (cfg_text) {
+            (void)settings_parse_cfg(&cfg, cfg_text);
+            UnloadFileText(cfg_text);
+        }
+    }
 
     /* P1-ASM-24: restore persisted volumes. FILE.ASM:795-811 Read_Config_User
      * reads two bytes, each a level 0..64, and FILE.ASM:706-709 copies them
@@ -970,7 +1028,16 @@ int main(void) {
      * (FILE.ASM:815-816) when the file is missing. */
     {
         int vm = 32, vs = 64;
-        (void)settings_load_usr(&vm, &vs, "data/blaster.usr");
+        if (!settings_load_usr(&vm, &vs, paths_save("blaster.usr"))) {
+            /* First run: the shipped data/blaster.usr (an APK asset on
+             * Android, hence LoadFileData). */
+            int sz = 0;
+            unsigned char *b = LoadFileData(paths_shipped("blaster.usr"), &sz);
+            if (b) {
+                (void)settings_parse_usr(&vm, &vs, b, sz);
+                UnloadFileData(b);
+            }
+        }
         state.music_volume = vm;
         state.sfx_volume   = vs;
     }
@@ -1029,12 +1096,17 @@ int main(void) {
      * Cleanup
      * --------------------------------------------------------------- */
     gif_recorder_shutdown();  /* finalize GIF if still recording */
-    hiscore_save(&hiscores, "data/blaster.scr");
+    /* No high-score write here: the 1999 game writes Blaster.scr only when a
+     * name is validated (HISCORE.ASM:333-338 @@stop -> save_score), which
+     * screen_hiscore.c does. Writing at exit saved the provisional "???"
+     * line of an unfinished entry, or replaced a file that failed to load
+     * with the default table. */
     /* P1-ASM-24: persist current volume toggles to .usr so they survive a
-     * restart — mirrors ASM Write_Config_User (FILE.ASM:822-832). */
+     * restart — mirrors ASM Write_Config_User (FILE.ASM:822-832), called at
+     * exit (MAIN.ASM:1372). */
     {
         (void)settings_save_usr(state.music_volume, state.sfx_volume,
-                                "data/blaster.usr");
+                                paths_save("blaster.usr"));
     }
 
     intro_assets_unload(&intro);

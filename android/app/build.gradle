@@ -90,10 +90,14 @@ android {
  * fine but with no music.
  * ------------------------------------------------------------------------- */
 def repoAssets = rootProject.file('../assets')
+// data/ (blaster.cfg, default blaster.usr) is read through the asset manager
+// as "data/..." (src/paths.c); saves go to the app's internal storage.
+def repoData = rootProject.file('../data')
 
 tasks.register('stageAssets') {
     def stagedDir = layout.buildDirectory.dir('stagedAssets').get().asFile
     inputs.dir(repoAssets)
+    inputs.dir(repoData)
     outputs.dir(stagedDir)
     doLast {
         project.delete(stagedDir)
@@ -101,6 +105,11 @@ tasks.register('stageAssets') {
             from repoAssets
             into stagedDir
             exclude 'music/**'
+        }
+        project.copy {
+            from repoData
+            into new File(stagedDir, 'data')
+            include 'blaster.cfg', 'blaster.usr'
         }
         def musicSrc = new File(repoAssets, 'music')
         def musicDst = new File(stagedDir, 'music')

@@ -10,6 +10,7 @@
 #include "assets.h"
 #include "font.h"
 #include "constants.h"
+#include "paths.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -301,7 +302,8 @@ void hiscore_screen_update(ScreenState *state, HiscoreScreenState *hs, Hiscores 
                 s_last_name[ni] = c;
             }
             s_last_name[INPUT_NAME_LEN] = '\0';
-            hiscore_save(scores, "data/blaster.scr");
+            if (hiscore_save(scores, paths_save("blaster.scr")) == 0)
+                paths_flush();
         }
         hs->name_entry_active = 0;
         hiscore_leave(state);
