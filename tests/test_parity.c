@@ -18,6 +18,7 @@
 #include "../src/powerup.h"
 #include "../src/monster.h"
 #include "../src/collision.h"
+#include "../src/settings.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -346,6 +347,57 @@ static void t_life_lost_serves_both_players_again(void) {
     CHECK(g.balls[1].owner == 1);
 }
 
+static void t_nbs_life_one_means_no_spare_ball(void) {
+    begin("Nbs_Life (1) leaves 0 spare balls (FILE.ASM:948-951 dec edx, MAIN.ASM:1004)");
+    Game g;
+    game_init(&g, NULL, NULL, DIFFICULTY_EASY, 1);
+    game_load_level(&g, 1);
+    int speed_start[3] = {2, 3, 4};
+    /* settings.c stores Nbs_Life - 1, so a cfg "Nbs_Life : (1)" arrives as 0.
+     * The ASM copies it as is into player_nbs_ball: one ball, no spare. */
+    game_set_cfg_scalars(&g, 0, 1500, speed_start, 10000);
+    CHECK(g.lives == 0);
+    CHECK(g.lives_2 == 0);
+}
+
+static void t_failed_level_load_still_resets_the_board(void) {
+    begin("a level that fails to load still clears iron/gun/reverse/magnet");
+    Game g;
+    boot(&g, 0);
+    g.iron_active        = 1;
+    g.paddle.has_gun     = 1;
+    g.paddle.reversed    = 1;
+    g.magnetic_flag      = 1;
+    g.world              = 9;     /* no Blaster.lv9: level_load fails */
+    game_load_level(&g, 2);
+    CHECK(g.iron_active == 0);
+    CHECK(g.paddle.has_gun == 0);
+    CHECK(g.paddle.reversed == 0);
+    CHECK(g.magnetic_flag == 0);
+    CHECK(g.bricks[0].active == 0);
+}
+
+static void t_shipped_cfg_and_usr_are_read(void) {
+    begin("data/blaster.cfg and data/blaster.usr are read (Blaster.cfg, FILE.ASM:813-817)");
+    GameConfig cfg;
+    settings_defaults(&cfg);
+    CHECK(settings_load_cfg(&cfg, "data/blaster.cfg") == 1);
+    /* Values written in the 1999 Blaster.cfg, not the compiled defaults
+     * (60/60/60, 600/500/300, 3/4/4). */
+    CHECK(cfg.delai_between_option[0] == 6);
+    CHECK(cfg.delai_between_option[1] == 10);
+    CHECK(cfg.delai_between_option[2] == 12);
+    CHECK(cfg.monster_delai[2] == 400);
+    CHECK(cfg.change_speed_level[0] == 2);
+    CHECK(cfg.change_speed_level[2] == 3);
+    CHECK(cfg.nbs_ball_start == 2);
+    CHECK(cfg.start_level == 1);
+    int vm = -1, vs = -1;
+    CHECK(settings_load_usr(&vm, &vs, "data/blaster.usr") == 1);
+    CHECK(vm == 64);   /* data/blaster.usr holds 40 40 (xxd) */
+    CHECK(vs == 64);
+}
+
 int main(void) {
     printf("BrickBlaster — instrumental parity tests\n\n");
 
@@ -364,6 +416,9 @@ int main(void) {
     t_duel_counts_balls_per_player();
     t_bonus_life_steps_by_the_cfg_value();
     t_life_lost_serves_both_players_again();
+    t_nbs_life_one_means_no_spare_ball();
+    t_failed_level_load_still_resets_the_board();
+    t_shipped_cfg_and_usr_are_read();
 
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

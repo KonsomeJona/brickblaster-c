@@ -353,8 +353,10 @@ void game_set_cfg_scalars(Game *g, int nbs_ball_start, int speed_delai,
         for (i = 0; i < 3; i++) g->cfg_speed_start[i] = speed_start[i];
     }
     /* game_init has already run by the time main.c calls this, so the two
-     * values it seeds must be re-applied here rather than read lazily. */
-    if (nbs_ball_start > 0) {
+     * values it seeds must be re-applied here rather than read lazily.
+     * 0 is a real value: Nbs_Life (1) gives nbs_ball_start 0 (FILE.ASM:948-951
+     * dec edx), one ball and no spare (MAIN.ASM:1004-1006). */
+    if (nbs_ball_start >= 0) {
         g->lives   = nbs_ball_start;
         g->lives_2 = nbs_ball_start;
     }
@@ -619,17 +621,18 @@ void game_load_level(Game *g, int level_num) {
         load_rc = level_load(&g->current_level, path, level_num);
     }
     if (load_rc != 0) {
-        /* Level load failed — zero all bricks, continue with empty level */
+        /* Level load failed — empty board. Fall through: the per-level resets
+         * below must still run, or the previous level's iron ball, gun,
+         * reverse, magnet... would carry into this one. */
         for (i = 0; i < BRICK_COUNT; i++) {
             brick_init(&g->bricks[i], i, ABSENTE);
         }
-        return;
-    }
-
-    /* Initialise Brick structs from raw bytes.
-     * MAIN.ASM:4882-4883  screen XY computed from col/row */
-    for (i = 0; i < BRICK_COUNT; i++) {
-        brick_init(&g->bricks[i], i, g->current_level.bricks[i]);
+    } else {
+        /* Initialise Brick structs from raw bytes.
+         * MAIN.ASM:4882-4883  screen XY computed from col/row */
+        for (i = 0; i < BRICK_COUNT; i++) {
+            brick_init(&g->bricks[i], i, g->current_level.bricks[i]);
+        }
     }
 
     /* Clear any active timed powerup effects when the level changes.
