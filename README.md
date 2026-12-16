@@ -101,8 +101,9 @@ a game is paused to edit the level you were playing.
   right click on touch screens).
 - **Tab** (or **TEST**) plays the level in the real game. Clearing it, losing
   it, **Tab** or **Esc** bring you back to the editor with the grid untouched.
-- Every change is saved at once, to `data/custom.lv0` / `.lv1` / `.lv3` next to
-  the high scores (in the browser: IndexedDB). That copy **replaces the shipped
+- Every change is saved at once, to `custom.lv0` / `.lv1` / `.lv3` in the save
+  folder, next to the high scores (`data/` or the user folder, see the GPL
+  notice below; in the browser: IndexedDB). That copy **replaces the shipped
   world in the campaign**: edit level 5 of Space, then play Space, and level 5
   is yours. **RESET** (F11) puts the shipped level back; when a whole world is
   back to its shipped bytes the copy is deleted.
@@ -117,7 +118,7 @@ a game is paused to edit the level you were playing.
 31,200 bytes) or a level (`.lvl` — 390 bytes) on the game window, or open it
 with the game (`brickblaster my-world.lv0`): it lands in the editor, saved as
 the edited copy of that world, ready to play. Going the other way, the edited
-copy in `data/` is a normal world file the standalone editor imports.
+copy in the save folder is a normal world file the standalone editor imports.
 
 ## Standalone level editor
 

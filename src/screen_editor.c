@@ -31,12 +31,10 @@
 #include "i18n.h"
 #include "input_gamepad.h"
 #include "letterbox.h"
+#include "paths.h"
 #include <raylib.h>
 #include <stdio.h>
 #include <string.h>
-#if defined(PLATFORM_WEB)
-    #include <emscripten/emscripten.h>
-#endif
 
 #define GRID_X          BRICK_ORIGIN_X      /* 112 */
 #define CELL_W          BRICK_W             /* 32  */
@@ -122,13 +120,6 @@ void editor_show_message(EditorState *ed, const char *msg) {
     ed->message_timer = MESSAGE_FRAMES;
 }
 
-static void persist_sync(void) {
-#if defined(PLATFORM_WEB)
-    /* Push MEMFS → IndexedDB; main.c mounted the user dir at start-up. */
-    EM_ASM({ if (typeof FS !== 'undefined' && FS.syncfs) FS.syncfs(false, function (e) {}); });
-#endif
-}
-
 static void save(EditorState *ed) {
     int rc;
 
@@ -143,7 +134,7 @@ static void save(EditorState *ed) {
     else
         rc = level_write_user_world(ed->world, ed->world_buf);
     if (rc != 0) editor_show_message(ed, i18n(STR_OPT_ED_SAVE_FAILED));
-    persist_sync();
+    paths_flush();   /* web: /save → IndexedDB */
 }
 
 static void load_world(EditorState *ed, int world) {

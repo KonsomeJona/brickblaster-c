@@ -13,14 +13,59 @@ inside the artefact rather than reading from it.
 
 ---
 
-## [Unreleased]
+## [0.3.0] — not tagged yet
+
+Two pieces of work in one release: the in-game editor and the Atoll world
+(written in September 2026, additions designed for the port), and the
+December 2026 fidelity audit against the 1999 sources.
+
+### Editor and Atoll (2026-09)
+
+The editor becomes part of the game, and a fourth world fills the slot the
+1999 menu left blank.
+
+#### Added
+
+- **Atoll**, a fourth world in slot *c* of the world menu (blank since 1999:
+  its `@@coin_coin` branch is commented out, `MAIN.ASM:495-501`). 8 levels
+  designed with Claude Fable 5.1, from *the arch* to *kraken*, kept as a
+  readable grid in `tools/levels/atoll.txt` and compiled by `tools/txt2lv.py`
+  into `assets/levels/Blaster.lv3`. Backgrounds `sprites/02_*.png` are the
+  Space set regraded as deep water; the world plays `credit.mod`.
+- **In-game level editor**, reachable from the main menu (**E**, or the
+  *editor* button) and from pause (**E** edits the level being played). It
+  uses the 1999 editor screen (panel sprite, arrows, cursor, F-key dispatch)
+  over the world's real background and bricks, plus a column of buttons for
+  mouse and touch: test, levels, world, eraser, undo, clear, reset, menu.
+- **Test run**: Tab plays the grid in the real game; clearing it, losing it,
+  Tab or Esc return to the editor with the grid untouched. No hiscore entry.
+- **Edited worlds are played**: every change is saved at once to
+  `custom.lv<world>` in the save folder, next to the scores (IndexedDB
+  `/save` on the web), and that copy
+  replaces the shipped world for the campaign, the level count and the demo.
+  Reset restores a shipped level; a world back to its shipped bytes drops its
+  copy. Drawing after the last level appends one; an emptied last level goes.
+- **Standalone editor files open in the game**: drop a `.lv0/.lv1/.lv3` world
+  or a `.lvl` level on the window, or pass it on the command line.
+- `bb_tests`: the Atoll world is checked brick by brick (brush bytes, rows,
+  every breakable reachable), and edited copies, trimming and the in-memory
+  test run have their own cases.
+
+#### Changed
+
+- The old in-game editor stub (flat rectangles, `data/custom_<w>.lv<d>` files
+  nothing read, HP up to 31 corrupting the type bits) is replaced by the above.
+- `level_count`, `game_load_level` and the background / palette choice go
+  through `level.c` world helpers instead of `world & 1`.
+
+### Audit 2026-12-16
 
 December 2026 audit of the port against the 1999 sources (`MAIN.ASM`,
 `HISCORE.ASM`, `FILE.ASM`, `DRAW.ASM`, `MOUSE.ASM`, `Blaster.inc`), fixed in
 five batches on `fix/audit-2026-12-16`. Each scenario that can run without a
 window is in `tests/test_parity.c`, shown failing before its fix.
 
-### Fixed — files and safety
+#### Fixed — files and safety
 
 - **Release archives shipped without `data/`**: the Windows, Linux and macOS
   builds played with the compiled defaults instead of `Blaster.cfg` (options
@@ -35,7 +80,7 @@ window is in `tests/test_parity.c`, shown failing before its fix.
 - Crash guards: `localtime()` returning NULL, a 0-pixel window, pending JNI
   exceptions; an unused 1.2 MB buffer removed.
 
-### Fixed — game rules (`MAIN.ASM`)
+#### Fixed — game rules (`MAIN.ASM`)
 
 - Attract demo with its 20 teleported balls; computer player 2 glued under
   ball 2 with its auto-fire every 11 frames; acceleration counter seeded at
@@ -46,7 +91,7 @@ window is in `tests/test_parity.c`, shown failing before its fix.
 - Desktop: serve and magnet release while the button is held, as
   `read_click` reads it.
 
-### Fixed — screens and flow (`HISCORE.ASM`, `MAIN.ASM`, `DRAW.ASM`)
+#### Fixed — screens and flow (`HISCORE.ASM`, `MAIN.ASM`, `DRAW.ASM`)
 
 - Victory: the score table, name entry and save, then the menu; the 385-frame
   `Blaster.flc` centred in the 640×480 picture. Duel end: bricks wiped,
@@ -63,7 +108,7 @@ window is in `tests/test_parity.c`, shown failing before its fix.
 - Dead code removed: the unused TakoHi intro screen, 46 strings of a settings
   screen that never existed.
 
-### Changed — controls and non-original additions
+#### Changed — controls and non-original additions
 
 - **Mouse**: on desktop the paddle follows the mouse's motion, as in 1999
   (`MOUSE.ASM:229-288`): half the motion, `Mouse_Speed` from `Blaster.cfg`
@@ -86,46 +131,6 @@ window is in `tests/test_parity.c`, shown failing before its fix.
   gamepad, keys, TakoHi slide) is listed in the GPL §5 notice; the claims of
   a "100%-vanilla" build, of a "70 Hz" 1999 loop and of "no string altered"
   are corrected.
-
----
-
-## [0.3.0] — 2026-09-14
-
-The editor becomes part of the game, and a fourth world fills the slot the
-1999 menu left blank.
-
-### Added
-
-- **Atoll**, a fourth world in slot *c* of the world menu (blank since 1999:
-  its `@@coin_coin` branch is commented out, `MAIN.ASM:495-501`). 8 levels
-  designed with Claude Fable 5.1, from *the arch* to *kraken*, kept as a
-  readable grid in `tools/levels/atoll.txt` and compiled by `tools/txt2lv.py`
-  into `assets/levels/Blaster.lv3`. Backgrounds `sprites/02_*.png` are the
-  Space set regraded as deep water; the world plays `credit.mod`.
-- **In-game level editor**, reachable from the main menu (**E**, or the
-  *editor* button) and from pause (**E** edits the level being played). It
-  uses the 1999 editor screen (panel sprite, arrows, cursor, F-key dispatch)
-  over the world's real background and bricks, plus a column of buttons for
-  mouse and touch: test, levels, world, eraser, undo, clear, reset, menu.
-- **Test run**: Tab plays the grid in the real game; clearing it, losing it,
-  Tab or Esc return to the editor with the grid untouched. No hiscore entry.
-- **Edited worlds are played**: every change is saved at once to
-  `data/custom.lv<world>` (IndexedDB `/persist` on the web), and that copy
-  replaces the shipped world for the campaign, the level count and the demo.
-  Reset restores a shipped level; a world back to its shipped bytes drops its
-  copy. Drawing after the last level appends one; an emptied last level goes.
-- **Standalone editor files open in the game**: drop a `.lv0/.lv1/.lv3` world
-  or a `.lvl` level on the window, or pass it on the command line.
-- `bb_tests`: the Atoll world is checked brick by brick (brush bytes, rows,
-  every breakable reachable), and edited copies, trimming and the in-memory
-  test run have their own cases.
-
-### Changed
-
-- The old in-game editor stub (flat rectangles, `data/custom_<w>.lv<d>` files
-  nothing read, HP up to 31 corrupting the type bits) is replaced by the above.
-- `level_count`, `game_load_level` and the background / palette choice go
-  through `level.c` world helpers instead of `world & 1`.
 
 ---
 

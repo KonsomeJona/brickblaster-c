@@ -293,17 +293,6 @@ static void UpdateDrawFrame(void) {
      * random event from the 1999 binary. */
     asm_calc_random();
 
-#if defined(PLATFORM_WEB)
-    /* The IndexedDB copy of the edited worlds arrives asynchronously after
-     * start-up (see main): forget any level count read before it did. */
-    {
-        static int persist_ready = 0;
-        if (!persist_ready && EM_ASM_INT({ return Module.bbPersistReady | 0; })) {
-            persist_ready = 1;
-            level_count_invalidate();
-        }
-    }
-#endif
 
     /* Web: no PollInputEvents() here — it runs at the END of the frame, see
      * SwapScreenBuffer() below. Polling at the top destroyed every input edge
@@ -1248,6 +1237,17 @@ int main(int argc, char **argv) {
     /* Save folder: data/ next to the exe when writable, else a per-user
      * folder; Android internal storage; IDBFS on the web (paths.h). */
     paths_init();
+#if !defined(PLATFORM_ANDROID)
+    /* The editor's copies (custom.lv<world>) go next to the scores: the save
+     * folder above, /save in IndexedDB on the web (web/idbfs-pre.js has
+     * loaded it before main). Android keeps level.c's relative "data/",
+     * which raylib's file wrappers resolve inside internal storage. */
+    {
+        char user_dir[300];
+        snprintf(user_dir, sizeof(user_dir), "%s/", paths_save_dir());
+        level_set_user_dir(user_dir);
+    }
+#endif
 
     /* Load high scores from file. A record table left in a read-only data/
      * (older install) is still picked up when the save folder has none. */
@@ -1299,18 +1299,6 @@ int main(int argc, char **argv) {
     state.game_mode = STATE_INTRO_ORIGINAL;  /* TakoHi slide is at the END */
 #endif
 
-#if defined(PLATFORM_WEB)
-    /* Edited worlds live in IndexedDB so they survive a reload: mount it at
-     * /persist and pull its content in. syncfs is asynchronous; UpdateDrawFrame
-     * drops the level-count cache once Module.bbPersistReady is set. */
-    EM_ASM({
-        try { FS.mkdir('/persist'); } catch (e) {}
-        try { FS.mount(IDBFS, {}, '/persist'); } catch (e) {}
-        Module.bbPersistReady = 0;
-        FS.syncfs(true, function (e) { Module.bbPersistReady = 1; });
-    });
-    level_set_user_dir("/persist/");
-#endif
 
     if (open_path[0] && editor_import_file(&editor_state, open_path) == 0) {
         state.game_mode = STATE_EDIT;

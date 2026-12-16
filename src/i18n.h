@@ -39,6 +39,7 @@ typedef enum {
     STR_M_SPACE, STR_M_ARCADE,
     STR_M_EASY, STR_M_MEDIUM, STR_M_HARD,
     STR_M_HISCORES, STR_M_HISCORES_COOP, STR_M_CREDITS,
+    STR_M_EDITOR,     /* port: the in-game editor button (screen_menu.c) */
     STR_M_ANALOGIC, STR_M_NUMERIC, STR_M_BLANK,
     /* Titles for each of the 7 menu screens (context line). */
     STR_M_TITLE_1, STR_M_TITLE_2, STR_M_TITLE_3, STR_M_TITLE_4,
