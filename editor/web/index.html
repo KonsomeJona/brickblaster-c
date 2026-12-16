@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brick Blaster — Éditeur de niveaux</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header id="editor-top">
+    <a href="https://brickblaster.takohi.me/" target="_top">Brick Blaster</a>
+    <h1>Éditeur de niveaux</h1>
+    <a href="#library">Niveaux et mondes publics ↓</a>
+  </header>
+  <section aria-label="Éditeur">
+    <div class="toolbar" id="tools">
+      <button id="new" disabled>Nouveau monde</button>
+      <button id="import" disabled>Importer un fichier</button>
+      <input id="import-file" type="file" accept=".lvl,.lv0,.lv1,.lv2" hidden>
+      <button id="download-level" disabled>Télécharger le niveau</button>
+      <button id="download-bank" disabled>Télécharger le monde</button>
+      <button id="test" class="primary" disabled>Tester dans l’éditeur</button>
+      <button id="play-level" disabled>Jouer ce niveau dans le jeu</button>
+      <button id="play-world" disabled>Jouer ce monde dans le jeu</button>
+      <button id="pause" disabled>Pause</button>
+      <button id="restart" disabled>Recommencer le test</button>
+      <button id="commands" disabled>Commandes</button>
+    </div>
+    <div class="toolbar">
+      <label>Niveaux d’origine <select id="builtin" disabled><option value="">Choisir un monde…</option><option value="0">Espace — 40 niveaux</option><option value="1">Arcade — 40 niveaux</option><option value="2">Monde 3 — 40 niveaux</option></select></label>
+      <label>Palette <select id="world" disabled><option value="0">Espace</option><option value="1">Arcade</option><option value="2">Monde 3</option></select></label>
+      <label>Difficulté du test <select id="difficulty" disabled><option value="0">Facile</option><option value="1">Moyen</option><option value="2">Difficile</option></select></label>
+      <button id="previous" disabled aria-label="Niveau précédent">←</button>
+      <output id="level-number">01 / 40</output>
+      <button id="next" disabled aria-label="Niveau suivant">→</button>
+      <button id="append" disabled>Ajouter un niveau</button>
+      <button id="undo" disabled>Annuler</button>
+      <button id="redo" disabled>Rétablir</button>
+    </div>
+    <p id="status" role="status">Chargement de l’éditeur…</p>
+    <div id="screen"><canvas id="canvas" tabindex="0" aria-label="Éditeur original Brick Blaster. F1 à F4 : briques ; F5 à F8 : couleurs ; F9 : téléporteur. Clic gauche pour dessiner, clic droit pour effacer."></canvas></div>
+    <p class="help">Clic gauche : dessiner · clic droit : effacer · F1–F4 : briques · F5–F8 : couleurs · F9 : téléporteur · F10 : échange · F11 : importer · F12 : télécharger le monde · Tab : tester / revenir · Échap : commandes.</p>
+    <p class="help">Le dessin reste intact après un test. Téléchargez un fichier pour le conserver après fermeture de la page. Un monde contient jusqu’à 80 niveaux ; un fichier .lvl contient un seul niveau.</p>
+  </section>
+  <section id="library" aria-labelledby="library-title">
+    <div class="section-heading"><h2 id="library-title">Niveaux et mondes publics</h2><a href="#editor-top" id="back-to-editor">↑ Retour à l’éditeur</a></div>
+    <p><strong>Un niveau</strong> est un seul tableau de briques (fichier .lvl, 390 octets). <strong>Un monde</strong> regroupe de 1 à 80 niveaux dans l’ordre (fichier .lv0/.lv1/.lv2, 31 200 octets).</p>
+    <p><strong>Jouer le niveau</strong> charge ce tableau seul dans le jeu au-dessus. <strong>Jouer le monde</strong> démarre au premier niveau puis enchaîne les suivants jusqu’à la fin du monde. Le sélecteur d’un monde permet de jouer un de ses niveaux seul. <strong>Éditer</strong> ouvre le fichier dans l’éditeur ci-dessus ; <strong>Tester dans l’éditeur</strong> reste une prévisualisation sans modifier le dessin.</p>
+    <p>La palette Espace / Arcade / Monde 3 choisit le décor et les couleurs : elle ne désigne pas le nombre de niveaux. La bibliothèque est commune à TakoHi et itch.io.</p>
+    <div class="toolbar">
+      <button id="share-level" disabled>Publier le niveau affiché</button>
+      <button id="share-world-open" disabled>Publier le monde complet</button>
+      <button id="share-file-open" disabled>Uploader un fichier</button>
+      <button id="library-refresh">Actualiser</button>
+      <button id="library-more" hidden>Afficher la suite</button>
+    </div>
+    <form id="code-form" class="toolbar"><label>Lien ou code d’un niveau ou monde <input id="code-input" maxlength="500" placeholder="Collez un lien partagé" required></label><button>Ouvrir</button></form>
+    <p id="library-status" role="status"></p>
+    <div class="table-scroll"><table><thead><tr><th scope="col">Création</th><th scope="col">Pseudo</th><th scope="col">Format</th><th scope="col">Date</th><th scope="col">Actions</th></tr></thead><tbody id="public-rows"></tbody></table></div>
+    <p class="help">Un niveau à signaler ? Écrivez à <a href="mailto:contact@takohi.me">contact@takohi.me</a> avec son lien.</p>
+  </section>
+  <footer><a href="https://brickblaster.takohi.me/" target="_top">TakoHi</a> · <a href="https://konsomejona.itch.io/brickblaster" target="_blank" rel="noopener">Jeu sur itch.io</a> · Brick Blaster, Eclipse / Média Pocket, 1999. Port C/raylib et intégration web : Jonathan Odul.</footer>
+</main>
+<dialog id="share-dialog" aria-labelledby="share-title">
+  <form id="share-form">
+    <h2 id="share-title">Publier un niveau ou un monde</h2>
+    <p>Le fichier, son titre et votre pseudo seront visibles dans la bibliothèque publique.</p>
+    <label>Source <select id="share-source"><option value="current">Le niveau affiché dans l’éditeur</option><option value="bank">Le monde complet de l’éditeur</option><option value="file">Un fichier sur mon ordinateur</option></select></label>
+    <label id="share-file-label" hidden>Fichier .lvl ou monde .lv0/.lv1/.lv2 <input id="share-file" type="file" accept=".lvl,.lv0,.lv1,.lv2"></label>
+    <label>Pseudo <input id="share-author" maxlength="40" required autocomplete="nickname"></label>
+    <label>Titre <input id="share-name" maxlength="100" required></label>
+    <label>Palette / décor <select id="share-world"><option value="0">Espace</option><option value="1">Arcade</option><option value="2">Monde 3</option></select></label>
+    <label>Difficulté <select id="share-difficulty"><option value="0">Facile</option><option value="1">Moyen</option><option value="2">Difficile</option></select></label>
+    <p id="share-status" role="status"></p>
+    <div class="toolbar"><button id="share-cancel" type="button">Annuler</button><button id="share-publish" class="primary" type="submit">Publier</button></div>
+  </form>
+</dialog>
+<script src="community-config.js"></script>
+<script src="editor.js"></script>
+<script src="game-link.js"></script>
+<script src="community.js"></script>
+<script src="brickblaster-editor.js" async></script>
+</body>
+</html>

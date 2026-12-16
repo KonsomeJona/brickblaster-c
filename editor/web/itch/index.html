@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Brick Blaster — Jeu, éditeur et créations publiques</title>
+<link rel="stylesheet" href="play.css">
+<main>
+<header><h1>Brick Blaster</h1><nav><a href="#original-game">Le jeu</a><a href="#editor-shell">L’éditeur</a><a href="#public-library" id="library-link">Niveaux et mondes publics</a></nav></header>
+<section id="original-game" aria-label="Jeu original">
+<div class="game-heading"><h2>Le jeu original</h2><button id="original" disabled>Revenir au jeu original</button></div>
+<p id="game-status" role="status">Chargement du jeu…</p>
+<iframe id="game" src="game/index.html" title="Jeu original Brick Blaster" allow="autoplay; fullscreen; gamepad" allowfullscreen></iframe>
+<p class="help">Souris ou flèches : raquette · Espace : lancer · P : pause. Choisissez une création plus bas pour la charger ici. Le jeu se suspend lorsque vous travaillez dans l’éditeur.</p>
+</section>
+<section id="editor-shell" aria-label="Éditeur, niveaux et mondes publics">
+<h2>Créer, partager et jouer</h2>
+<p>Un <strong>niveau</strong> est un seul tableau de briques. Un <strong>monde</strong> contient de 1 à 80 niveaux dans l’ordre. « Jouer le monde » lance cette suite ; le sélecteur permet de jouer un de ses niveaux seul. Le jeu démarre au-dessus, avec Espace pour lancer la balle.</p>
+<iframe id="editor" title="Éditeur puis niveaux et mondes publics" allow="autoplay; fullscreen; clipboard-write" allowfullscreen></iframe>
+</section>
+</main>
+<script src="play.js"></script></html>
