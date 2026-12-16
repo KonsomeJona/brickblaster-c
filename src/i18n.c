@@ -425,19 +425,104 @@ static const char *s_strings[LANG_COUNT][STR_COUNT] = {
  * Public API
  * ========================================================================= */
 
+/* Language of a locale tag: "fr", "fr_FR.UTF-8", "fr-CA", "FR". -1 when the
+ * tag is empty, "C"/"POSIX", or a language the game has no text for. */
+int i18n_lang_from_tag(const char *tag) {
+    if (!tag || !tag[0] || !tag[1]) return -1;
+    char a = tag[0], b = tag[1];
+    if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+    if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+    /* "fr" must be a whole language code: "frc" is not French. */
+    if (tag[2] && tag[2] != '_' && tag[2] != '-' && tag[2] != '.' &&
+        tag[2] != '@' && tag[2] != ':') return -1;
+    if (a == 'e' && b == 'n') return LANG_EN;
+    if (a == 'f' && b == 'r') return LANG_FR;
+    if (a == 'd' && b == 'e') return LANG_DE;
+    if (a == 'e' && b == 's') return LANG_ES;
+    if (a == 'i' && b == 't') return LANG_IT;
+    if (a == 'p' && b == 't') return LANG_PT;
+    return -1;
+}
+
+#if !defined(PLATFORM_ANDROID)
+#if defined(_WIN32)
+/* kernel32, declared by hand: <windows.h> clashes with raylib's names. */
+__declspec(dllimport) unsigned short __stdcall GetUserDefaultUILanguage(void);
+#elif defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#elif defined(PLATFORM_WEB)
+#include <emscripten/emscripten.h>
+#endif
+
+/* Language of the operating system's user interface, -1 if unknown.
+ * The 1999 game had no detection: its language was the Blaster.cfg the
+ * installer copied (FILE.ASM:1061-1083 read_text_menu). Asking the system
+ * is a port addition; LANG alone left Windows, macOS (started from the
+ * Finder) and the browser in English. */
+static int system_language(void) {
+    /* Explicit POSIX settings first, in gettext's order. LANGUAGE is a
+     * colon-separated preference list. */
+    const char *v = getenv("LANGUAGE");
+    if (v && v[0]) {
+        const char *p = v;
+        while (*p) {
+            int l = i18n_lang_from_tag(p);
+            if (l >= 0) return l;
+            while (*p && *p != ':') p++;
+            if (*p == ':') p++;
+        }
+    }
+    static const char *const vars[] = { "LC_ALL", "LC_MESSAGES", "LANG" };
+    for (int i = 0; i < 3; i++) {
+        v = getenv(vars[i]);
+        if (v && v[0] && strcmp(v, "C") != 0 && strncmp(v, "C.", 2) != 0 &&
+            strcmp(v, "POSIX") != 0) {
+            int l = i18n_lang_from_tag(v);
+            if (l >= 0) return l;
+            return LANG_EN;   /* a real locale with no text: English */
+        }
+    }
+#if defined(_WIN32)
+    switch (GetUserDefaultUILanguage() & 0x3FF) {   /* PRIMARYLANGID */
+        case 0x09: return LANG_EN;
+        case 0x0C: return LANG_FR;
+        case 0x07: return LANG_DE;
+        case 0x0A: return LANG_ES;
+        case 0x10: return LANG_IT;
+        case 0x16: return LANG_PT;
+        default:   return -1;
+    }
+#elif defined(__APPLE__)
+    {
+        int l = -1;
+        CFArrayRef langs = CFLocaleCopyPreferredLanguages();
+        if (langs) {
+            if (CFArrayGetCount(langs) > 0) {
+                CFStringRef s = (CFStringRef)CFArrayGetValueAtIndex(langs, 0);
+                char buf[32];
+                if (s && CFStringGetCString(s, buf, sizeof(buf), kCFStringEncodingUTF8))
+                    l = i18n_lang_from_tag(buf);
+            }
+            CFRelease(langs);
+        }
+        return l;
+    }
+#elif defined(PLATFORM_WEB)
+    return i18n_lang_from_tag(emscripten_run_script_string(
+        "(navigator.languages && navigator.languages[0]) || navigator.language || ''"));
+#else
+    return -1;
+#endif
+}
+#endif /* !PLATFORM_ANDROID */
+
 void i18n_init(void) {
     s_lang = LANG_EN;
 #if !defined(PLATFORM_ANDROID)
-    /* Desktop/Web: check LANG environment variable */
-    const char *env = getenv("LANG");
-    if (!env) env = getenv("LANGUAGE");
-    if (env) {
-        if      (env[0]=='f' && env[1]=='r') s_lang = LANG_FR;
-        else if (env[0]=='d' && env[1]=='e') s_lang = LANG_DE;
-        else if (env[0]=='e' && env[1]=='s') s_lang = LANG_ES;
-        else if (env[0]=='i' && env[1]=='t') s_lang = LANG_IT;
-        else if (env[0]=='p' && env[1]=='t') s_lang = LANG_PT;
-    }
+    /* Desktop/Web: the system language; English when it has no text.
+     * Android asks java.util.Locale in i18n_detect_android. */
+    int l = system_language();
+    if (l >= 0) s_lang = (Language)l;
 #endif
 }
 

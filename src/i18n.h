@@ -55,6 +55,9 @@ typedef enum {
 /* Detect device language and set it. Call once at startup. */
 void i18n_init(void);
 
+/* Language of a locale tag ("fr_FR.UTF-8", "fr-CA"...), -1 if unknown. */
+int i18n_lang_from_tag(const char *tag);
+
 /* Detect language on Android via JNI. Call after wear_input_init(). */
 void i18n_detect_android(void *android_app_ptr);
 

@@ -85,6 +85,10 @@ target_link_libraries(brickblaster raylib)
 if(MSVC)
     target_link_libraries(brickblaster Shell32)
 endif()
+if(APPLE)
+    # i18n.c asks CFLocaleCopyPreferredLanguages for the system language.
+    target_link_libraries(brickblaster "-framework CoreFoundation")
+endif()
 target_include_directories(brickblaster PRIVATE src)
 
 # -------------------------------------------------------------------------
@@ -168,6 +172,9 @@ if(BUILD_TESTS)
     )
     target_include_directories(bb_tests PRIVATE src)
     target_link_libraries(bb_tests raylib)
+    if(APPLE)
+        target_link_libraries(bb_tests "-framework CoreFoundation")
+    endif()
     enable_testing()
     add_test(NAME parity
              COMMAND bb_tests
