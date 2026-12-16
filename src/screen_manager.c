@@ -14,6 +14,7 @@ void screen_state_init(ScreenState *state) {
     state->control_p2 = 1;  /* default keyboard for P2 */
     state->difficulte = 2;  // Normal
     state->hiscore_mode = 0;
+    state->hiscore_from_game = 0;
     state->quit_requested = 0;
     state->dev_test = 0;
     state->music_volume = 32;   /* FILE.ASM:815  User_Volume     db 32 */
@@ -31,7 +32,6 @@ int screen_desired_music(const ScreenState *state) {
     MusicTrack desired = MUSIC_BLASTER;  // Default
 
     switch (state->game_mode) {
-        case STATE_INTRO:
         case STATE_TITLE:
         case STATE_INTRO_ORIGINAL:
         case STATE_MENU:

@@ -164,6 +164,7 @@ if(BUILD_TESTS)
         src/paths.c
         src/screen_final.c src/screen_hiscore.c src/screen_manager.c
         src/animation.c src/music_manager.c
+        src/screen_credits.c src/screen_intro_original.c src/assets.c
     )
     target_include_directories(bb_tests PRIVATE src)
     target_link_libraries(bb_tests raylib)

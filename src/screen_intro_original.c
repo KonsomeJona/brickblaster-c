@@ -7,7 +7,8 @@
  * the Credits menu (MAIN.ASM:146-190 @@credit, implemented in
  * screen_credits.c) and do NOT play at startup.
  *
- * A key or a click ends the wait of the picture on screen only:
+ * A key or a click ends the wait of the picture on screen (or of credit_b
+ * when typed during Media.gif's fade-out, see intro_original_update):
  * MAIN.ASM:53-57 calls display_intro_2 then display_intro without testing
  * the carry that wait_click returns, so the second picture always shows.
  *
@@ -68,11 +69,14 @@ static void goto_menu(ScreenState *state) {
 
 /* Advance the fade-in / wait / fade-out timer of the current slide. A key or
  * click seen before the end of the wait cuts the wait short (wait_click);
- * the fades themselves read no input. Returns 1 when the slide is over. */
+ * the fades themselves read no input. Returns 1 when the slide is over.
+ * The skip is consumed here, so a->skip still set when the slide ends was
+ * armed during its fade-out. */
 static int update_fade_slide(IntroOriginalAssets *a, int fade_in, int hold,
                              int fade_out) {
     if (a->skip && a->timer >= fade_in && a->timer < fade_in + hold) {
         a->timer = fade_in + hold;
+        a->skip  = 0;
     }
     int t = a->timer;
     if (t < fade_in) {
@@ -91,10 +95,10 @@ static int update_fade_slide(IntroOriginalAssets *a, int fade_in, int hold,
     return 1;
 }
 
-static void next_phase(IntroOriginalAssets *a) {
+static void next_phase(IntroOriginalAssets *a, int keep_skip) {
     a->phase++;
     a->timer = 0;
-    a->skip  = 0;
+    a->skip  = keep_skip ? a->skip : 0;
     a->alpha = 0.0f;
 }
 
@@ -104,9 +108,11 @@ void intro_original_update(ScreenState *state, IntroOriginalAssets *a,
 
     a->timer++;
 
-    /* wait_click ends on a click or any key (MOUSE.ASM:368-387); each
-     * picture starts with wait_keyboard_release, so a press only counts for
-     * the picture it was made on. */
+    /* wait_click ends on a click or any key (MOUSE.ASM:368-387). Each
+     * picture starts with wait_keyboard_release, but the fade-out of Media.gif
+     * is the Shade_Off of credit_b's load_gif, which comes AFTER that release
+     * (MAIN.ASM:868-870, FILE.ASM:549-555): a key typed during it ends
+     * credit_b's wait. */
     if ((GetKeyPressed() != 0) || input->click_pressed ||
         gamepad_confirm() || gamepad_start() || gamepad_back())
         a->skip = 1;
@@ -116,7 +122,7 @@ void intro_original_update(ScreenState *state, IntroOriginalAssets *a,
         if (a->media_splash.id == 0 ||
             update_fade_slide(a, INTRO_ORIG_MEDIA_IN, INTRO_ORIG_MEDIA_HOLD,
                               INTRO_ORIG_FADE))
-            next_phase(a);
+            next_phase(a, 1);
         return;
     }
 
@@ -125,7 +131,7 @@ void intro_original_update(ScreenState *state, IntroOriginalAssets *a,
         if (a->credit_b.id == 0 ||
             update_fade_slide(a, INTRO_ORIG_CREDIT_B_IN, INTRO_ORIG_CREDIT_B_HOLD,
                               INTRO_ORIG_FADE))
-            next_phase(a);
+            next_phase(a, 0);   /* credit_b's fade-out belongs to get_menu */
         return;
     }
 

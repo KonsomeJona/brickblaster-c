@@ -23,6 +23,9 @@
 #include "../src/screen_final.h"
 #include "../src/screen_hiscore.h"
 #include "../src/screen_manager.h"
+#include "../src/screen_credits.h"
+#include "../src/screen_intro_original.h"
+#include "../src/level.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -825,6 +828,7 @@ static void t_e01_victory_enters_and_saves_the_name(void) {
     fa.phase = FINAL_PHASE_MODAL;            /* final_text is on screen */
     HiscoreScreenState hss; memset(&hss, 0, sizeof(hss));
     Hiscores scores; hiscore_init_defaults(&scores);
+    st.hiscore_from_game = 1;                /* must be cleared: menu, not a new game */
     FrameInput fi = idle_input(); fi.click_pressed = 1;
     final_update(&st, &fa, &fi, &hss, &scores, 5000, 40);
     CHECK(st.game_mode == STATE_HISCORE);
@@ -833,6 +837,88 @@ static void t_e01_victory_enters_and_saves_the_name(void) {
     CHECK(scores.entries[0][0].value == 5000);
     CHECK(memcmp(scores.entries[0][0].level_text, "40", 2) == 0);
     CHECK(st.hiscore_from_game == 0);       /* next_level: ret -> intro -> menu */
+}
+
+/* revue E01 : past the last board, inc current_level makes it 41, but level_txt (what detect_new_score stores,
+ * HISCORE.ASM:268-269) was last written by display_level for board 40
+ * (FONTE.ASM:117-133). The demo wraps to board 1 (MAIN.ASM:920-932). */
+static void t_e01_level_after_the_last_board(void) {
+    begin("E01 next_level past board 40: victory with level 40, demo wraps to 1 (MAIN.ASM:912-932)");
+    int victory = -1;
+    CHECK(level_next(39, 40, 0, &victory) == 40);
+    CHECK(victory == 0);
+    victory = -1;
+    CHECK(level_next(40, 40, 0, &victory) == 40);   /* stored level: 40, not 41 */
+    CHECK(victory == 1);
+    victory = -1;
+    CHECK(level_next(40, 40, 1, &victory) == 1);    /* demo: mov current_level,1 */
+    CHECK(victory == 0);
+}
+
+static ScreenState credits_state(void) {
+    ScreenState st; screen_state_init(&st);
+    st.game_mode = STATE_CREDITS;
+    return st;
+}
+
+/* revue E09/E14 : display_intro calls wait_keyboard_release BEFORE load_gif,
+ * whose Shade_Off is the fade-out of the previous picture (MAIN.ASM:868-870,
+ * FILE.ASM:549-555). A key typed during that fade-out stays in [ebp+all] and
+ * ends the wait_click of the NEXT picture (MOUSE.ASM:368-387). Before
+ * intro.flc, load_intro_anim calls wait_keyboard_release after its own
+ * Shade_Off (FILE.ASM:69-84), so a key typed on credit_e's fade-out is lost. */
+static void t_e09_credits_key_in_fade_out_ends_next_picture(void) {
+    begin("E09 credits: a key in the fade-out of credit_m ends the wait of credit_g (MAIN.ASM:868-870, FILE.ASM:549-555)");
+    CreditsAssets a; memset(&a, 0, sizeof(a));
+    a.loaded = 1; a.slide_count = 5; a.phase = CREDITS_PHASE_SLIDES;
+    ScreenState st = credits_state();
+    FrameInput idle = idle_input(), click = idle_input(); click.click_pressed = 1;
+    int f;
+    /* fade-in 32+5+32 = 69, wait_click 150: frame 69+150+10 is in the fade-out */
+    for (f = 1; f < 69 + 150 + 10; f++) credits_update(&st, &a, &idle);
+    credits_update(&st, &a, &click);
+    CHECK(st.game_mode == STATE_CREDITS);       /* the fade-out itself is not cut */
+    CHECK(a.current == 0);
+    for (f = 0; f < 200 && st.game_mode == STATE_CREDITS && a.current == 0; f++)
+        credits_update(&st, &a, &idle);
+    CHECK(a.current == 1);
+    for (f = 0; f < 69 + 150 + 32 && st.game_mode == STATE_CREDITS; f++)
+        credits_update(&st, &a, &idle);
+    CHECK(st.game_mode == STATE_MENU);
+    CHECK(f == 69);                              /* leaves when credit_g's wait starts */
+
+    /* credit_e fade-out: lost (load_intro_anim waits for release) */
+    Texture2D one_frame[1]; memset(one_frame, 0, sizeof(one_frame));
+    memset(&a, 0, sizeof(a));
+    a.loaded = 1; a.slide_count = 5; a.phase = CREDITS_PHASE_SLIDES; a.current = 4;
+    a.intro.frames = one_frame; a.intro.frame_count = 1;   /* no PNG / GL in the test */
+    a.intro.frame_interval = 1.0f / 60.0f;
+    st = credits_state();
+    for (f = 1; f < 69 + 150 + 10; f++) credits_update(&st, &a, &idle);
+    credits_update(&st, &a, &click);
+    for (f = 0; f < 69 + 150 + 32 + 5; f++) credits_update(&st, &a, &idle);
+    CHECK(st.game_mode == STATE_CREDITS);
+    CHECK(a.current == 0 && a.phase == CREDITS_PHASE_SLIDES);  /* went through intro.flc */
+}
+
+static void t_e14_intro_key_in_media_fade_out_ends_credit_b(void) {
+    begin("E14 boot intro: a key in the fade-out of Media.gif ends the wait of credit_b (MAIN.ASM:54-57, 868-870)");
+    IntroOriginalAssets a; memset(&a, 0, sizeof(a));
+    a.loaded = 1; a.media_splash.id = 1; a.credit_b.id = 1; a.takohi_logo.id = 0;
+    ScreenState st; screen_state_init(&st);
+    FrameInput idle = idle_input(), click = idle_input(); click.click_pressed = 1;
+    int f;
+    /* Media: Shade_On 32, wait_click 200; frame 32+200+10 is in its fade-out */
+    for (f = 1; f < 32 + 200 + 10; f++) intro_original_update(&st, &a, &idle);
+    intro_original_update(&st, &a, &click);
+    CHECK(a.phase == 0);
+    for (f = 0; f < 100 && a.phase == 0; f++) intro_original_update(&st, &a, &idle);
+    CHECK(a.phase == 1);
+    /* credit_b: fade-in 32+5+32 = 69, then the wait is skipped: fade-out 32 */
+    for (f = 0; f < 69 + 150 + 32 + 5 && a.phase == 1; f++)
+        intro_original_update(&st, &a, &idle);
+    CHECK(a.phase == 2);                         /* credit_b is over */
+    CHECK(f == 69 + 32);
 }
 
 static void t_e15_victory_flc_is_not_skippable_and_duel_returns(void) {
@@ -931,6 +1017,9 @@ int main(void) {
     t_c19_monster_box_is_inclusive();
     t_c20_c14_bonus_life_next_frame_with_banner();
     t_e01_victory_enters_and_saves_the_name();
+    t_e01_level_after_the_last_board();
+    t_e09_credits_key_in_fade_out_ends_next_picture();
+    t_e14_intro_key_in_media_fade_out_ends_credit_b();
     t_e15_victory_flc_is_not_skippable_and_duel_returns();
     t_e20_backspace_erases_the_last_letter();
     t_e06_e03_screen_music();

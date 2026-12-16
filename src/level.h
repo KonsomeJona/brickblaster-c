@@ -59,6 +59,15 @@ int level_load(Level *lvl, const char *path, int level_num);
  * Result is cached per world. */
 int level_count(int world);
 
+/* Level to load after `current` is won — MAIN.ASM:912-932 next_level:
+ *   inc current_level / cmp eax,level_number / jbe _next_level
+ *   past the last board: demo -> mov current_level,1 (loops);
+ *   otherwise display_score_from_final (*victory = 1). The victory keeps
+ *   the last board: level_txt was last written by display_level for it
+ *   (FONTE.ASM:117-133) and detect_new_score stores level_txt
+ *   (HISCORE.ASM:268-269). total < 1 (missing file) counts as 1. */
+int level_next(int current, int total, int demo_flag, int *victory);
+
 /* -----------------------------------------------------------------------
  * Grid helper — pure functions, testable without file I/O
  * MAIN.ASM:1703-1709  brick index → row/col via shr/imul

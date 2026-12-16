@@ -108,9 +108,14 @@ void credits_update(ScreenState *state, CreditsAssets *a, const FrameInput *inpu
     int fade_out = CREDITS_FADE_OUT_FRAMES;
 
     /* display_intro reads input only in its wait_click; a key typed during
-     * the fade-in is still pending when that wait starts. */
-    if (pressed && a->timer < fade_in + hold) a->skip = 1;
-    if (a->skip && a->timer >= fade_in) { credits_leave(state, a); return; }
+     * the fade-in is still pending when that wait starts. A key typed during
+     * the fade-out is pending too: that fade-out is the Shade_Off of the NEXT
+     * display_intro's load_gif, after its wait_keyboard_release
+     * (MAIN.ASM:868-870, FILE.ASM:549-555), so it ends the next picture. */
+    if (pressed) a->skip = 1;
+    if (a->skip && a->timer >= fade_in && a->timer < fade_in + hold) {
+        credits_leave(state, a); return;
+    }
 
     if (a->timer < fade_in) {
         a->alpha = (float)a->timer / (float)fade_in;
@@ -122,9 +127,12 @@ void credits_update(ScreenState *state, CreditsAssets *a, const FrameInput *inpu
         a->current++;
         a->timer = 0;
         a->alpha = 0.0f;
-        a->skip  = 0;
-        /* MAIN.ASM:197  jmp @@credit_again — back to intro.flc. */
+        /* a->skip set during the fade-out carries to the next picture. */
+        /* MAIN.ASM:197  jmp @@credit_again — back to intro.flc, whose
+         * load_intro_anim calls wait_keyboard_release after its Shade_Off
+         * (FILE.ASM:69-84): the pending key is dropped. */
         if (a->current >= a->slide_count) {
+            a->skip    = 0;
             a->current = 0;
             a->phase   = CREDITS_PHASE_INTRO;
             animation_reset(&a->intro);

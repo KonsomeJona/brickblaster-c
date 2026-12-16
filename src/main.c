@@ -362,7 +362,7 @@ static void UpdateDrawFrame(void) {
     if (IsKeyPressed(KEY_F12)) gif_recorder_toggle();
 
     if (state.game_mode == STATE_NEW_PLAY && game_initialized) {
-        game.level_num++;
+        int victory = 0;
         /* MAIN.ASM:912-929  next_level:
          *   inc current_level / mov eax,current_level
          *   cmp eax,level_number / jbe _next_level
@@ -370,9 +370,9 @@ static void UpdateDrawFrame(void) {
          * level_number is the PLAYABLE count from search_level_number
          * (MAIN.ASM:5025-5041, stops at the first 0xFF block) — 40 per
          * world, NOT the 80-slot file capacity. */
-        int total = level_count(game.world);
-        if (total < 1) total = 1;   /* missing file: end campaign now */
-        if (game.level_num > total) {
+        game.level_num = level_next(game.level_num, level_count(game.world),
+                                    state.demo_flag, &victory);
+        if (victory) {
             /* MAIN.ASM:920-932  next_level, past the last level:
              *   cmp game_mode,EDIT / je @@ok
              *   cmp computer_flag,On / je @@cont
@@ -380,16 +380,10 @@ static void UpdateDrawFrame(void) {
              * @@cont: call display_score_from_final    ; victory
              * @@ok:   mov current_level,1              ; demo wraps to level 1
              * The demo never triggers the victory sequence — it loops. */
-            if (state.demo_flag) {
-                game.level_num = 1;
-            } else {
-                /* All playable levels done — victory! level_txt still holds
-                 * the last level (display_level, FONTE.ASM:117-133, only runs
-                 * when a level is loaded), and detect_new_score stores that
-                 * (HISCORE.ASM:268-269). */
-                game.level_num  = total;
-                state.game_mode = STATE_FINAL;
-            }
+            /* level_next keeps the last level: level_txt still holds it
+             * (display_level, FONTE.ASM:117-133, only runs when a level is
+             * loaded), and detect_new_score stores that (HISCORE.ASM:268-269). */
+            state.game_mode = STATE_FINAL;
         }
         if (state.game_mode != STATE_FINAL) {
             game_load_level(&game, game.level_num);
