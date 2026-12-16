@@ -37,8 +37,8 @@ __declspec(dllimport) int __stdcall GetCursorPos(POINT_W32 *lpPoint);
 __declspec(dllimport) int __stdcall ScreenToClient(HWND_W32 hWnd, POINT_W32 *lpPoint);
 #endif
 
-/* Speed multiplier tables: index 0=VeryLow, 1=Low, 2=Med, 3=High, 4=VeryHigh */
-static const float s_btn_speed[] = { 0.6f, 1.0f, 1.4f, 2.0f, 2.8f };
+/* Tilt multiplier table (the key table is input_button_speed_mul in
+ * input_frame.h): index 0=VeryLow, 1=Low, 2=Med, 3=High, 4=VeryHigh */
 static const float s_tilt_speed[] = { 0.4f, 0.8f, 1.5f, 2.5f, 3.5f };
 
 /* Web: latches to 1 on the first real touch point.  Only PLATFORM_WEB reads
@@ -78,11 +78,9 @@ void frame_input_poll(FrameInput *out, int drag_enabled, int tilt_enabled,
 
     /* Speed multipliers from settings (1-5 → array index 0-4) */
     {
-        int bi = button_speed - 1;
         int ti = tilt_speed - 1;
-        if (bi < 0 || bi > 4) bi = 2;  /* default Medium */
         if (ti < 0 || ti > 4) ti = 2;
-        out->button_speed_mul = s_btn_speed[bi];
+        out->button_speed_mul = input_button_speed_mul(button_speed);
         out->tilt_speed_mul   = s_tilt_speed[ti];
     }
 

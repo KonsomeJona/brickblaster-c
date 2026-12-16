@@ -437,12 +437,14 @@ section 5, the following prominent modifications were made in 2026:
   without motion replaying the last one once, REVERSE inverting the motion).
   One OS pixel of motion is taken as one mickey, which is not measured on
   the 1999 binary. The cursor is captured during play and released on every
-  other screen. The web build, the UWP build and touch screens place the
+  other screen and during the attract demo. The web build, the UWP build and touch screens place the
   paddle under the pointer instead (a browser grants a pointer lock only
   after a click), and REVERSE mirrors that position. In the menus the
   cursor follows the mouse's position everywhere, and the arrow keys,
   Enter and Space can move it and choose, for players without a mouse; in
-  1999 the menu cursor moved by the mouse's motion and keys did nothing.
+  1999 the menu cursor moved only by the mouse's motion, any key chose the
+  button under the cursor like a click, and Escape quit
+  (`MOUSE.ASM:376-379`, `MAIN.ASM:298-335`).
 - Keyboard and gamepad: the arrows (and A/D in solo) and the gamepad move
   player 1, by the 1999 keyboard step of player 2 (`speed_counter`, twice
   the ball's launch speed, `MAIN.ASM:5345-5348`); in 1999 player 1 had only

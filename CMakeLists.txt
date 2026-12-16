@@ -5,7 +5,8 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 add_compile_definitions(BRICKBLASTER_VERSION="${PROJECT_VERSION}")
 
 # TakoHi publisher branding (logo + URL at end of intro).
-# Default ON for distributed builds; set to OFF for a 100% vanilla port.
+# Default ON for distributed builds; OFF removes the slide only — the other
+# changes from 1999 are listed in the README (GPL §5 notice).
 option(TAKOHI_BRANDING "Show TakoHi publisher slide at end of intro" ON)
 
 # F12 GIF recorder — non-original debug tool for README demo GIFs.

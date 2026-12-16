@@ -88,6 +88,18 @@ typedef struct {
  * decide); 0 on desktop and Wear OS. */
 int input_touch_ui_active(void);
 
+/* Key/pad step multiplier for a ScreenState.button_speed level (1..5;
+ * anything else falls back to Medium). Level 2, the desktop default, is x1.0:
+ * player 1's keys then step by the paddle speed, like player 2's keys and the
+ * single 1999 keyboard step speed_counter (MOUSE.ASM:49-51, 70-72, 77). Inline
+ * so the headless tests (which do not build input_frame.c) check the table. */
+static inline float input_button_speed_mul(int button_speed) {
+    static const float tbl[] = { 0.6f, 1.0f, 1.4f, 2.0f, 2.8f };
+    int bi = button_speed - 1;
+    if (bi < 0 || bi > 4) bi = 2;  /* default Medium */
+    return tbl[bi];
+}
+
 /* Poll all input sources and fill the FrameInput struct.
  * Must be called exactly once per frame, before game_update().
  *

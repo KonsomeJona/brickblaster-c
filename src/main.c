@@ -362,10 +362,12 @@ static void UpdateDrawFrame(void) {
     /* Relative mouse (A4): during play the cursor is captured, so the
      * motion counters keep running at the screen edges as INT 33h AX=0Bh
      * did (MOUSE.ASM:229-233). Released on every other screen (menus,
-     * pause, scores) so the mouse can leave the window. */
+     * pause, scores) and during the attract demo, which nobody is playing,
+     * so the mouse can leave the window. */
     {
         static int captured = 0;
-        int want = (state.game_mode == STATE_PLAYING ||
+        int want = !state.demo_flag &&
+                   (state.game_mode == STATE_PLAYING ||
                     state.game_mode == STATE_READY_TO_PLAY ||
                     state.game_mode == STATE_READY_TO_PLAY_AGAIN);
         if (want != captured) {

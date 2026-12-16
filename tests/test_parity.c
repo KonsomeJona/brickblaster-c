@@ -1127,6 +1127,26 @@ static void t_a3_player_one_keys_step_like_player_two(void) {
     begin("A3 player 1 keyboard: multiplier 1.0, same step as player 2 (MOUSE.ASM:49-51)");
     ScreenState st; screen_state_init(&st);
     CHECK(st.button_speed == 2);
+    /* The level-2 multiplier is 1.0 (literal), read through the same helper
+     * frame_input_poll uses. */
+    CHECK(input_button_speed_mul(st.button_speed) == 1.0f);
+
+    /* Same step as player 2: with speed_counter dd 6 (MOUSE.ASM:77) as the
+     * paddle speed of both players, one frame of P1 "right" moves 6 px and
+     * one frame of P2 "right" moves 6 px (MOUSE.ASM:70-72). */
+    Game g;
+    boot(&g, 1);
+    g.paddle.speed   = 6;
+    g.paddle_2.speed = 6;
+    g.paddle.x   = 300;
+    g.paddle_2.x = 300;
+    FrameInput fi = idle_input();
+    fi.button_speed_mul = input_button_speed_mul(st.button_speed);
+    fi.move_right = 1;
+    fi.p2_right   = 1;
+    game_update(&g, &fi);
+    CHECK(g.paddle.x == 306);
+    CHECK(g.paddle_2.x == 306);
 }
 
 /* A6: CTRL is a click for read_click (MOUSE.ASM:454-455), and the serve
