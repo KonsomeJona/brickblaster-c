@@ -355,7 +355,11 @@ section 5, the following prominent modifications were made in 2026:
   paddle by absolute position, not by the relative counters of
   `MOUSE.ASM:229-281`), and `Editor_Flag` is not read (the 1999 in-game
   editor and debug keys are not part of this port; the level editor is the
-  separate program under `editor/`). Values outside the ranges written in
+  separate program under `editor/`). `src/screen_editor.c`, an older
+  in-port editor with other keys, other files and plain rectangles, is kept
+  in the sources but nothing opens it: wiring it to `Editor_Flag` would not
+  give back the 1999 editor, which works on the game screen itself
+  (`EDITOR.ASM`). Values outside the ranges written in
   the file (`Time_Between_Option`, `Freq_Change_Speed` or `Extra_Life` at
   0, a difficulty whose 24 `Freq_Option_*` are all 0) fall back to the
   compiled defaults instead of reproducing the 1999 behaviour (an option
@@ -380,8 +384,17 @@ section 5, the following prominent modifications were made in 2026:
   or `print_off`: the next option's text, a running option countdown
   reaching `DELAI_INFO` (`MAIN.ASM:6304-6316`), a pause
   (`MAIN.ASM:1274`) or the next serve (`MAIN.ASM:5293`).
-- Optional compile-time additions (both OFF for vanilla builds):
-  - `TAKOHI_BRANDING` — publisher splash slide at end of intro.
+- Score table name entry: besides typing the name as in 1999
+  (`Get_name`, `HISCORE.ASM:278-344`), the letter under the cursor can be
+  changed with the Up/Down arrows, a gamepad, the Watch crown or five
+  on-screen buttons, and the cursor moved with Left/Right or a tap on a
+  letter, for players without a keyboard. A help line under the title says
+  how to save.
+- Optional compile-time additions, both **ON** by default (`CMakeLists.txt`),
+  a deliberate choice since the first release:
+  - `TAKOHI_BRANDING` — a publisher slide (logo and `www.takohi.me`) after
+    `credit_b` at start-up, which the 1999 game does not have; build with
+    `-DTAKOHI_BRANDING=OFF` for the 1999 start-up sequence.
   - `GIF_RECORDER` — F12 in-game GIF capture for demo recording.
 
 No gameplay constant, scoring rule, power-up table, level layout, or
