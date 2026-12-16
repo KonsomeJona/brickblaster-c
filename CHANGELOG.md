@@ -15,7 +15,77 @@ inside the artefact rather than reading from it.
 
 ## [Unreleased]
 
-_nothing yet_
+December 2026 audit of the port against the 1999 sources (`MAIN.ASM`,
+`HISCORE.ASM`, `FILE.ASM`, `DRAW.ASM`, `MOUSE.ASM`, `Blaster.inc`), fixed in
+five batches on `fix/audit-2026-12-16`. Each scenario that can run without a
+window is in `tests/test_parity.c`, shown failing before its fix.
+
+### Fixed — files and safety
+
+- **Release archives shipped without `data/`**: the Windows, Linux and macOS
+  builds played with the compiled defaults instead of `Blaster.cfg` (options
+  every 60 frames instead of 6/10/12, monsters, speed steps) and saved no
+  score and no volume. `data/` is now in every archive.
+- Scores and volumes go to `data/` next to the game when it is writable,
+  otherwise to the user's folder (`%APPDATA%`, Application Support, XDG);
+  Android uses its internal storage, the web build an IndexedDB folder that
+  survives a reload. `data/blaster.usr` is the 1999 file (music 34, sfx 64).
+- `Nbs_Life (1)` gives one ball, as in 1999; a missing level file no longer
+  carries the previous level's effects; `Start_Level` is applied.
+- Crash guards: `localtime()` returning NULL, a 0-pixel window, pending JNI
+  exceptions; an unused 1.2 MB buffer removed.
+
+### Fixed — game rules (`MAIN.ASM`)
+
+- Attract demo with its 20 teleported balls; computer player 2 glued under
+  ball 2 with its auto-fire every 11 frames; acceleration counter seeded at
+  `speed_delai`; iron ball, teleporter and unbreakable bricks in the
+  `detect_brique` order; shot boxes and sweeps; monsters' wall prediction
+  and collision order; Kill ball kept until it reaches the floor; one shot
+  per click; bonus-life test once per frame with its banner.
+- Desktop: serve and magnet release while the button is held, as
+  `read_click` reads it.
+
+### Fixed — screens and flow (`HISCORE.ASM`, `MAIN.ASM`, `DRAW.ASM`)
+
+- Victory: the score table, name entry and save, then the menu; the 385-frame
+  `Blaster.flc` centred in the 640×480 picture. Duel end: bricks wiped,
+  `final_dual`, a new duel. Name entry: Backspace, 15 letters, W/A/S/D type
+  letters again.
+- Shade_Off / Shade_On fades of 32 steps on every screen change, the night
+  option as a darkened palette over the whole screen, the volume lowered with
+  the exit fade.
+- Score table as in 1999 (board background or `get_random(3)` of the world,
+  15 lines of `Print_score`, sprite cursor); menu title, cursor, music note
+  icon, intro and credits timings and sounds.
+- Language taken from the system (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`,
+  `LANG`, then Windows, macOS, the browser or Android).
+- Dead code removed: the unused TakoHi intro screen, 46 strings of a settings
+  screen that never existed.
+
+### Changed — controls and non-original additions
+
+- **Mouse**: on desktop the paddle follows the mouse's motion, as in 1999
+  (`MOUSE.ASM:229-288`): half the motion, `Mouse_Speed` from `Blaster.cfg`
+  applied, REVERSE inverting the motion instead of jumping to the mirror
+  position. The cursor is captured during play. Web, UWP and touch screens
+  keep the absolute pointer.
+- **Player 1's keys** step like player 2's (`speed_counter`): they were
+  silently 1.4 times faster. Phones keep 1.4.
+- **Esc** leaves the game for the menu (it used to pause) and quits from any
+  menu page, as in 1999; `P` pauses. Esc at game over no longer skips the
+  score table, so the record is kept. Esc on the pause screen still returns
+  to the menu (kept on purpose).
+- **Ctrl** serves, and fires for player 2 on the keyboard, as in 1999. Space
+  (serve and fire) and player 2's Q/A, D and F stay as port keys.
+- **F9 developer test board** (19 balls, an option per brick, scores saved)
+  is no longer in release builds: `-DDEV_CHEATS=ON` only.
+- **F12 GIF recorder** is OFF by default (`-DGIF_RECORDER=ON` to build it);
+  the Android build keeps it.
+- README: every non-original addition (window, touch, phone, Wear OS,
+  gamepad, keys, TakoHi slide) is listed in the GPL §5 notice; the claims of
+  a "100%-vanilla" build, of a "70 Hz" 1999 loop and of "no string altered"
+  are corrected.
 
 ---
 
