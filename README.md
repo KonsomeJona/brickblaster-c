@@ -308,11 +308,12 @@ assets/
                   40 real levels then 0xFF padding)
   backgrounds/    Menu / hiscore backgrounds
 data/
-  blaster.cfg     Game balance read at start (the 1999 Blaster.cfg) —
+  blaster.cfg     Game balance read at start (the 1999 Blaster_en.cfg) —
                   shipped in every release archive, the APK and the web bundle
   blaster.scr     High scores (XOR-encoded) — written to the save folder
   blaster.usr     Volume settings (2 bytes, per FILE.ASM:813) — default
-                  shipped here, current value written to the save folder
+                  shipped here (the 1999 Blaster.usr: music 34, sfx 64),
+                  current value written to the save folder
 third_party/
   gif.h           Public-domain header-only GIF encoder (for F12 recorder)
 audit-2026-08-13-parity.md   Full ASM parity audit, August 2026
@@ -339,8 +340,9 @@ section 5, the following prominent modifications were made in 2026:
 - File I/O: level/high-score/config files kept byte-compatible with
   the 1999 format; launcher paths adapted to modern OS conventions.
 - Save folder (`src/paths.c`): the 1999 game wrote `Blaster.scr` and
-  `Blaster.usr` in its own folder. The port does the same when `data/`
-  next to the executable is writable; otherwise it uses
+  `Blaster.usr` in its own folder. The port does the same when it runs
+  from the game folder (an `assets/` folder is there) and `data/` is
+  writable; otherwise it uses
   `%APPDATA%\BrickBlaster` (Windows),
   `~/Library/Application Support/BrickBlaster` (macOS) or
   `$XDG_DATA_HOME/brickblaster` / `~/.local/share/brickblaster` (Linux).

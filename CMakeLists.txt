@@ -162,6 +162,7 @@ if(BUILD_TESTS)
         src/game.c src/ball.c src/brick.c src/collision.c src/powerup.c
         src/monster.c src/paddle.c src/level.c src/asm_random.c src/demo.c
         src/audio.c src/hiscore.c src/settings.c src/font.c src/i18n.c
+        src/paths.c
     )
     target_include_directories(bb_tests PRIVATE src)
     target_link_libraries(bb_tests raylib)

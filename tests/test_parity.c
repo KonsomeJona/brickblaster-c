@@ -382,7 +382,8 @@ static void t_shipped_cfg_and_usr_are_read(void) {
     GameConfig cfg;
     settings_defaults(&cfg);
     CHECK(settings_load_cfg(&cfg, "data/blaster.cfg") == 1);
-    /* Values written in the 1999 Blaster.cfg, not the compiled defaults
+    /* Values written in the 1999 Blaster_en.cfg (same numbers as the French
+     * Blaster.cfg; only the texts differ), not the compiled defaults
      * (60/60/60, 600/500/300, 3/4/4). */
     CHECK(cfg.delai_between_option[0] == 6);
     CHECK(cfg.delai_between_option[1] == 10);
@@ -394,9 +395,46 @@ static void t_shipped_cfg_and_usr_are_read(void) {
     CHECK(cfg.start_level == 1);
     int vm = -1, vs = -1;
     CHECK(settings_load_usr(&vm, &vs, "data/blaster.usr") == 1);
-    CHECK(vm == 64);   /* data/blaster.usr holds 40 40 (xxd) */
+    /* The 1999 Blaster.usr is the two bytes 22 40 (xxd): music 34, sfx 64. */
+    CHECK(vm == 34);
     CHECK(vs == 64);
 }
+
+#if defined(__linux__)
+#include "../src/paths.h"
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/stat.h>
+/* B1 (revue) : lancé depuis un dossier sans assets/, paths_init ne crée pas de
+ * data/ parasite dans ce dossier et choisit le dossier utilisateur. */
+static void t_paths_init_outside_game_folder(void) {
+    begin("paths_init outside the game folder: no stray data/, XDG save dir");
+    char cwd[1024];
+    CHECK(getcwd(cwd, sizeof(cwd)) != NULL);
+    char tmpl[] = "/tmp/bb_paths_XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    CHECK(dir != NULL);
+    if (!dir) return;
+    char xdg[600];
+    snprintf(xdg, sizeof(xdg), "%s/xdg", dir);
+    const char *old = getenv("XDG_DATA_HOME");
+    char saved[600] = "";
+    if (old) snprintf(saved, sizeof(saved), "%s", old);
+    setenv("XDG_DATA_HOME", xdg, 1);
+    CHECK(chdir(dir) == 0);
+    paths_init();
+    struct stat st;
+    CHECK(stat("data", &st) != 0);           /* no data/ created here */
+    char want[700];
+    snprintf(want, sizeof(want), "%s/brickblaster", xdg);
+    CHECK(strcmp(paths_save_dir(), want) == 0);
+    CHECK(chdir(cwd) == 0);
+    if (old) setenv("XDG_DATA_HOME", saved, 1); else unsetenv("XDG_DATA_HOME");
+    rmdir(want); rmdir(xdg);   /* only paths under the tmp dir are removed */
+    char d[700]; snprintf(d, sizeof(d), "%s/data", dir); rmdir(d);
+    rmdir(dir);
+}
+#endif
 
 int main(void) {
     printf("BrickBlaster — instrumental parity tests\n\n");
@@ -419,6 +457,9 @@ int main(void) {
     t_nbs_life_one_means_no_spare_ball();
     t_failed_level_load_still_resets_the_board();
     t_shipped_cfg_and_usr_are_read();
+#if defined(__linux__)
+    t_paths_init_outside_game_folder();
+#endif
 
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

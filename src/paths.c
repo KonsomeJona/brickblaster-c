@@ -88,11 +88,15 @@ void paths_init(void) {
     }
 #else
     /* The game folder first, like 1999 (the CWD is the exe folder when the
-     * archive layout is found there, see main.c). */
-    BB_MKDIR("data");
-    if (dir_writable("data")) {
-        snprintf(s_save_dir, sizeof(s_save_dir), "data");
-        return;
+     * archive layout is found there, see main.c). Only when the CWD really is
+     * a game folder (assets/ present): otherwise no data/ is created in
+     * whatever folder the binary was started from. */
+    if (DirectoryExists("assets")) {
+        BB_MKDIR("data");
+        if (dir_writable("data")) {
+            snprintf(s_save_dir, sizeof(s_save_dir), "data");
+            return;
+        }
     }
     char dir[512];
     user_dir(dir, sizeof(dir));
