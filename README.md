@@ -332,9 +332,21 @@ section 5, the following prominent modifications were made in 2026:
   (WebAssembly) and Android.
 - Main loop converted from vsync-locked 70 Hz (DOS IRQ timer) to 60 Hz
   via raylib frame pacing with custom `SUPPORT_CUSTOM_FRAME_CONTROL`.
-- Palette-indexed VGA rendering replaced by RGBA textures. The palette
-  fades in `DRAW.ASM` (Shade_On/Shade_Off) are approximated with alpha
-  overlays. Night-mode palette swap replaced by an RGBA dim overlay.
+- Palette-indexed VGA rendering replaced by RGBA textures. The screen
+  fades of `DRAW.ASM` (Shade_Off/Shade_On, 32 steps, the game frozen
+  meanwhile) and the night palette (`MAIN.ASM:6650-6658`) are reproduced
+  by lowering every channel of the whole picture by 8 per step, which is
+  `init_shade`'s 2 per step on the 6-bit palette. Differences: the
+  pictures of the intro, the credits and the victory animation fade with
+  alpha inside their own screens, and the Shade_Off between the victory
+  animation and its text (`HISCORE.ASM:34`) is not played; the two-part
+  Shade_On of `display_Intro` (`MAIN.ASM:872-883`) is a single fade;
+  `fade_options`, the pulse of a few palette entries on the menu icon
+  under the cursor and on the option panel after a pick-up
+  (`MAIN.ASM:623-627`, `5703-5706`, `5729-5805`), cannot be reproduced
+  without palette indices: the menu draws a pulsing ring instead, and the
+  pick-up has no pulse. Wear OS builds play no screen fade at all (a dark
+  screen there trips the watch's ambient mode).
 - Audio pipeline: IFF samples converted to WAV; MOD tracks converted to
   looped WAV streams played via raylib's `MusicStream`.
 - File I/O: level/high-score/config files kept byte-compatible with
@@ -388,8 +400,19 @@ section 5, the following prominent modifications were made in 2026:
   (`Get_name`, `HISCORE.ASM:278-344`), the letter under the cursor can be
   changed with the Up/Down arrows, a gamepad, the Watch crown or five
   on-screen buttons, and the cursor moved with Left/Right or a tap on a
-  letter, for players without a keyboard. A help line under the title says
-  how to save.
+  letter, for players without a keyboard (kept on purpose for pen and
+  tablet players, commit 3505838). The five buttons sit in the right
+  margin, outside the table, and also answer the mouse on a desktop.
+  Otherwise the table is the 1999 one: the board's background after a
+  game, background 01 to 04 of the world from the menu, and the 15 lines of
+  `Print_score` at (120,22), 30 px apart, with the sprite cursor.
+- Language: the 1999 game spoke the language of the `Blaster.cfg` that was
+  installed (French by default, `Blaster_en.cfg` and `Blaster_es.cfg` on
+  the disc). The port adds German, Italian and Portuguese menu texts and
+  follows the system language: `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`,
+  then the Windows display language, the first macOS preferred language,
+  the browser language or the Android locale; English when the system
+  language has no texts.
 - Optional compile-time additions, both **ON** by default (`CMakeLists.txt`),
   a deliberate choice since the first release:
   - `TAKOHI_BRANDING` — a publisher slide (logo and `www.takohi.me`) after

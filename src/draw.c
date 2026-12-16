@@ -74,6 +74,7 @@
 #endif
 
 #include "raylib.h"
+#include "rlgl.h"     /* rlSetBlendFactors: palette shade (DRAW.ASM:218-237) */
 #include <stdio.h>
 #include <math.h>
 
@@ -1047,14 +1048,10 @@ void draw_frame_to_canvas(DrawContext *dc, const Game *g) {
      * DRAW.ASM:Draw_sprites sprite_mode=tir (shoot) */
     draw_projectiles(dc, g);
 
-    /* Step 6b: Night mode overlay — detect_init_palette equivalent.
-     * MAIN.ASM: detect_init_palette darkens the VGA palette during POWERUP_NIGHT.
-     * Raylib equivalent: semi-transparent black rectangle over play area.
-     * Drawn BEFORE HUD so score/lives remain readable. */
-    if (g->night_active) {
-        DrawRectangle(PLAY_X1, PLAY_Y1, PLAY_X2 - PLAY_X1, SCREEN_H,
-                      (Color){0, 0, 0, 160});
-    }
+    /* Step 6b: night. MAIN.ASM:6650-6658 option_night_p sets palette copy 16
+     * on all 256 entries — the whole screen, HUD and pillars included — so it
+     * is applied with the fades in draw_canvas_to_screen, not as a veil. */
+    dc->night_on = g->night_active ? 1 : 0;
 
     /* Step 7: HUD — always drawn last (topmost layer)
      * DRAW.ASM:Draw_sprites sprite_mode=panel */
@@ -1111,6 +1108,25 @@ void draw_canvas_to_screen(DrawContext *dc, Game *g) {
 
     DrawTexturePro(dc->canvas.texture, src, dst, (Vector2){0,0}, 0.0f, WHITE);
     (void)g;  /* unused after shake removal */
+
+    /* Palette copy k of init_shade (DRAW.ASM:218-237): each 6-bit component
+     * minus 2*k, floored at 0. The assets hold the 6-bit values times 4, so
+     * that is 8*k off each 8-bit channel: a reverse-subtract blend
+     * (dst - src, clamped at 0 by the framebuffer). Alpha 0 leaves the
+     * destination alpha alone. Night is copy 16 (MAIN.ASM:6650). */
+    {
+        int level = dc->shade_level;
+        if (dc->night_on && level < 16) level = 16;
+        if (level > 31) level = 31;
+        if (level > 0) {
+            unsigned char v = (unsigned char)(8 * level);
+            rlDrawRenderBatchActive();
+            rlSetBlendFactors(RL_ONE, RL_ONE, RL_FUNC_REVERSE_SUBTRACT);
+            BeginBlendMode(BLEND_CUSTOM);
+            DrawRectangle(dst_x, dst_y, dst_w, dst_h, (Color){ v, v, v, 0 });
+            EndBlendMode();
+        }
+    }
 
 #if defined(BRICKBLASTER_MOBILE)
     /* Draw L/R touch button extensions in the letterbox margins (screen space).

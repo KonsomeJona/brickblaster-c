@@ -71,3 +71,77 @@ void screen_update_music(ScreenState *state, MusicManager *music) {
     if (desired < 0) return;
     music_manager_switch(music, (MusicTrack)desired);
 }
+
+static int in_game_screen(int m) {
+    return m == STATE_READY_TO_PLAY || m == STATE_READY_TO_PLAY_AGAIN ||
+           m == STATE_PLAYING || m == STATE_PAUSED || m == STATE_GAME_OVER;
+}
+
+int screen_shade_for_transition(int from, int to) {
+    if (from == to) return 0;
+    /* Start-up: the intro fades its own pictures (display_intro_2, MAIN.ASM:
+     * 841-843); Android starts on the menu with no picture to fade. */
+    if (from < 0) return 0;
+    /* The editor is never shaded (MAIN.ASM:938-953 `cmp game_mode,EDIT`). */
+    if (from == STATE_EDIT || to == STATE_EDIT) return 0;
+    /* Board change: _next_level, MAIN.ASM:940-952 — Shade_Off, next_fond,
+     * Shade_On. The demo shades too: only EDIT skips it. */
+    if (to == STATE_NEW_PLAY) return SHADE_OUT | SHADE_IN;
+    if (from == STATE_NEW_PLAY) return 0;   /* already shading */
+    /* Duel over: Display_score @@exit (HISCORE.ASM:122-154) has no Shade_Off;
+     * @@play_again then runs start_new_game, which ends in Shade_On
+     * (MAIN.ASM:1026-1028). */
+    if (from == STATE_GAME_OVER && in_game_screen(to)) return SHADE_IN;
+    /* Inside a game (ready, play, pause, game over) nothing is shaded. */
+    if (in_game_screen(from) && in_game_screen(to)) return 0;
+    /* Victory text -> table: _display_score only has Shade_On
+     * (HISCORE.ASM:197-199); final_text was shown with init_palette. */
+    if (from == STATE_FINAL && to == STATE_HISCORE) return SHADE_IN;
+    /* Credits: each GIF is faded by its own Shade_Off/Shade_On
+     * (FILE.ASM:553-555, MAIN.ASM:872-883), which screen_credits.c plays as
+     * its slide fades. Only the menu's picture is shaded out here. */
+    if (to == STATE_CREDITS) return SHADE_OUT;
+    /* Everything else is a Shade_Off of the old picture then a Shade_On of
+     * the new one: get_menu (MAIN.ASM:224-258), new_game (981, 1028),
+     * Display_score_from_menu (HISCORE.ASM:92-94, 197-199), Display_score
+     * (114-120), load_final_anim (FILE.ASM:136-162). */
+    return SHADE_OUT | SHADE_IN;
+}
+
+void shade_start(ShadeFx *s, int flags, int night) {
+    if (!s || !flags) return;
+    s->fade_in = (flags & SHADE_IN) ? 1 : 0;
+    if (flags & SHADE_OUT) {
+        s->phase = 1;
+        /* DRAW.ASM:303-307  night on: start from copy 16, night off. */
+        s->level = night ? SHADE_NIGHT - 1 : -1;
+    } else {
+        s->phase = 2;   /* straight to the dark live frame, then Shade_On */
+        s->level = SHADE_STEPS - 1;
+    }
+}
+
+int shade_step(ShadeFx *s) {
+    if (!s || s->phase == 0) { if (s) s->level = 0; return 0; }
+    if (s->phase == 1) {
+        if (s->level < SHADE_STEPS - 1) { s->level++; return 1; }
+        /* Shade_Off is over: the next screen is drawn while still dark. */
+        s->phase = 2;
+        if (!s->fade_in) { s->phase = 0; s->level = 0; return 0; }
+        s->level = SHADE_STEPS - 1;
+        return 0;
+    }
+    if (s->phase == 2) return 0;   /* the live frame, shown at copy 31 */
+    /* phase 3: Shade_On, copies 30..0 (31 was the live frame). */
+    if (s->level > 0) {
+        s->level--;
+        if (s->level == 0) s->phase = 0;
+        return 1;
+    }
+    s->phase = 0;
+    return 0;
+}
+
+void shade_end_live_frame(ShadeFx *s) {
+    if (s && s->phase == 2) s->phase = 3;
+}

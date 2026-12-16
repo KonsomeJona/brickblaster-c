@@ -113,6 +113,16 @@ static FrameInput         fi;  /* polled once per frame, passed to game_update *
 #define FINISH_DRAWING() EndDrawing()
 #endif
 
+/* Shade_Off / Shade_On (DRAW.ASM:275-356) between screens — see
+ * screen_shade_for_transition. Not on Wear OS: a dark screen there trips the
+ * ambient-mode sensor and the app freezes (see the intro note in main()). */
+#if defined(PLATFORM_ANDROID) && !defined(BRICKBLASTER_MOBILE)
+#define SHADE_ENABLED 0
+#else
+#define SHADE_ENABLED 1
+#endif
+static ShadeFx shade;
+
 
 /* Pause cooldown prevents instant unpause from same input that paused. */
 #define PAUSE_COOLDOWN_FRAMES 20
@@ -324,6 +334,21 @@ static void UpdateDrawFrame(void) {
 
     /* Update streaming music */
     music_manager_update(&music);
+
+    /* A Shade_Off / Shade_On step: the 1999 game runs nothing but the vsync
+     * while the palette fades (DRAW.ASM:296-321, 338-355), so the last
+     * picture stays frozen and no input is read. The music keeps playing,
+     * and calc_random has already ticked above (wait_synchro). */
+    if (shade_step(&shade)) {
+        dc.shade_level = shade.level;
+        BeginDrawing();
+        ClearBackground(BLACK);
+        draw_canvas_to_screen(&dc, &game);
+        FINISH_DRAWING();
+        goto frame_end;
+    }
+    dc.shade_level = shade.level;
+    dc.night_on    = 0;   /* draw_frame_to_canvas sets it on game screens */
 
     /* Poll all input sources into a single platform-agnostic struct.
      * Must be called exactly once per frame, before game_update().
@@ -821,7 +846,26 @@ static void UpdateDrawFrame(void) {
     /* Entering a screen. */
     {
         static int prev_mode = -1;
+        if (shade.phase == 2) {
+            shade_end_live_frame(&shade);   /* the dark live frame: Shade_On next */
+        } else if (SHADE_ENABLED && shade.phase == 0 &&
+                   (int)state.game_mode != prev_mode) {
+            shade_start(&shade,
+                        screen_shade_for_transition(prev_mode, (int)state.game_mode),
+                        dc.night_on);
+        }
         if ((int)state.game_mode != prev_mode) {
+            if (state.game_mode == STATE_HISCORE) {
+                if (prev_mode == STATE_MENU)
+                    /* Display_score_from_menu -> Load_Picture_HiScore
+                     * (HISCORE.ASM:96, FILE.ASM:437-439). */
+                    hiscore_screen_open_from_menu(&hiscore_screen, state.world);
+                else
+                    /* After a game: true_background_buffer, the board's own
+                     * background (HISCORE.ASM:189-192). */
+                    hiscore_screen_set_level_background(&hiscore_screen,
+                                                        game.world, game.level_num);
+            }
             if (state.game_mode == STATE_MENU) {
                 /* Every way back to the menu goes through intro → get_menu
                  * (MAIN.ASM:60-67, 221-262): the main menu (current_menu = 1),
@@ -844,6 +888,7 @@ static void UpdateDrawFrame(void) {
      * are fine. */
     prev_ready_state = state.game_mode;
 
+frame_end:
     /* GIF recorder: capture canvas once per frame if recording. Also draw REC
      * indicator in window coordinates so it appears over the letterbox. */
     if (gif_recorder_is_recording()) {
@@ -1096,6 +1141,33 @@ int main(void) {
                 if (elapsed < target) WaitTime(target - elapsed);
                 frame_time_prev = GetTime();
             }
+        }
+    }
+#endif
+
+#if !defined(PLATFORM_WEB)
+    /* Quit from the menu: MAIN.ASM:204-208 @@exit — shade_volume,On then
+     * Shade_Off: 32 palette steps, and at each one Master_Volume (music) and
+     * Master_Volume_Sfx take Master_Volume - 2 while that stays >= 0
+     * (DRAW.ASM:309-317). Closing the window is not a menu choice: no fade. */
+    if (SHADE_ENABLED && state.quit_requested && !WindowShouldClose()) {
+        int vol = state.music_volume;
+        for (int k = 0; k < SHADE_STEPS; k++) {
+            PollInputEvents();
+            if (vol - 2 >= 0) {
+                vol -= 2;
+                music_manager_set_volume(&music, vol);
+                audio.sfx_volume = vol;
+            }
+            music_manager_update(&music);
+            asm_calc_random();
+            dc.shade_level = k;
+            BeginDrawing();
+            ClearBackground(BLACK);
+            draw_canvas_to_screen(&dc, &game);
+            FINISH_DRAWING();
+            SwapScreenBuffer();
+            WaitTime(1.0 / 60.0);
         }
     }
 #endif

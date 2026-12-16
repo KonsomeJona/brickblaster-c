@@ -26,6 +26,8 @@
 #include "../src/screen_credits.h"
 #include "../src/screen_intro_original.h"
 #include "../src/level.h"
+#include "../src/i18n.h"
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -976,6 +978,89 @@ static void t_e06_e03_screen_music(void) {
     CHECK(screen_desired_music(&st) == MUSIC_RAIN);
 }
 
+/* --- L4 rendering: palette fades, night, hiscore background, language (E04 E08 A11 E10) --- */
+
+static void t_e04_shade_on_each_transition(void) {
+    begin("E04 Shade_Off/Shade_On between screens (MAIN.ASM:224-258, 940-952, 979-1028; HISCORE.ASM:92-120, 197-199; FILE.ASM:136-162, 553-555)");
+    const int OUT = SHADE_OUT, IN = SHADE_IN;
+    CHECK(screen_shade_for_transition(STATE_MENU, STATE_READY_TO_PLAY) == (OUT | IN)); /* new_game 981/1028 */
+    CHECK(screen_shade_for_transition(STATE_MENU, STATE_PLAYING) == (OUT | IN));       /* demo: new_game */
+    CHECK(screen_shade_for_transition(STATE_PLAYING, STATE_NEW_PLAY) == (OUT | IN));   /* _next_level 942/952 */
+    CHECK(screen_shade_for_transition(STATE_PLAYING, STATE_MENU) == (OUT | IN));       /* get_menu 226/258 */
+    CHECK(screen_shade_for_transition(STATE_MENU, STATE_HISCORE) == (OUT | IN));       /* HISCORE.ASM:94, 199 */
+    CHECK(screen_shade_for_transition(STATE_GAME_OVER, STATE_HISCORE) == (OUT | IN));  /* HISCORE.ASM:114, 199 */
+    CHECK(screen_shade_for_transition(STATE_HISCORE, STATE_READY_TO_PLAY) == (OUT | IN)); /* 120, MAIN 1028 */
+    CHECK(screen_shade_for_transition(STATE_FINAL, STATE_HISCORE) == IN);              /* only 199 */
+    CHECK(screen_shade_for_transition(STATE_GAME_OVER, STATE_READY_TO_PLAY) == IN);    /* duel: @@exit, then 1028 */
+    CHECK(screen_shade_for_transition(STATE_MENU, STATE_CREDITS) == OUT);              /* GIFs fade themselves */
+    CHECK(screen_shade_for_transition(STATE_PLAYING, STATE_GAME_OVER) == 0);
+    CHECK(screen_shade_for_transition(STATE_PLAYING, STATE_PAUSED) == 0);
+    CHECK(screen_shade_for_transition(STATE_READY_TO_PLAY, STATE_PLAYING) == 0);
+    CHECK(screen_shade_for_transition(STATE_PLAYING, STATE_READY_TO_PLAY_AGAIN) == 0);
+}
+
+static void t_e04_shade_is_32_steps(void) {
+    begin("E04/E08 Shade_Off = copies 0..31, Shade_On = 31..0, from 16 when night is on (DRAW.ASM:296-355, 303-307)");
+    ShadeFx s; memset(&s, 0, sizeof(s));
+    int frozen = 0, k, ok = 1;
+    shade_start(&s, SHADE_OUT | SHADE_IN, 0);
+    for (k = 0; k < 32; k++) { if (!shade_step(&s) || s.level != k) ok = 0; frozen++; }
+    CHECK(ok);
+    CHECK(frozen == 32);
+    CHECK(shade_step(&s) == 0);          /* the next screen is drawn, still dark */
+    CHECK(s.level == 31);
+    shade_end_live_frame(&s);
+    ok = 1;
+    for (k = 30; k >= 0; k--) if (!shade_step(&s) || s.level != k) ok = 0;
+    CHECK(ok);
+    CHECK(shade_step(&s) == 0 && s.level == 0 && s.phase == 0);
+    /* Night: edi starts at 256*3*16 — 16 steps, 16..31. */
+    memset(&s, 0, sizeof(s));
+    shade_start(&s, SHADE_OUT, 1);
+    CHECK(shade_step(&s) == 1 && s.level == 16);
+    for (k = 17; k <= 31; k++) shade_step(&s);
+    CHECK(s.level == 31);
+    CHECK(shade_step(&s) == 0 && s.level == 0);   /* out only: back to full colours */
+}
+
+static void t_a11_menu_table_draws_get_random_3(void) {
+    begin("A11/E11 table from the menu: get_random(3) on the 1999 stream picks 01..04 of the world (FILE.ASM:437-439); after a game, the board's background (HISCORE.ASM:189-192)");
+    asm_random_reset();
+    int ref = asm_get_random(3);
+    uint32_t ref_next = asm_calc_random();
+    asm_random_reset();
+    ScreenState st; screen_state_init(&st);
+    st.game_mode = STATE_HISCORE; st.hiscore_from_game = 0;
+    HiscoreScreenState hss; memset(&hss, 0, sizeof(hss));
+    Hiscores scores; hiscore_init_defaults(&scores);
+    FrameInput fi = idle_input();
+    hiscore_screen_open_from_menu(&hss, 1);
+    hiscore_screen_update(&st, &hss, &scores, &fi);
+    CHECK(hss.bg_num >= 0 && hss.bg_num <= 3);
+    CHECK(hss.bg_num == ref);
+    CHECK(hss.bg_set == 1);
+    CHECK(asm_calc_random() == ref_next);      /* exactly one get_random consumed */
+    hiscore_screen_set_level_background(&hss, 0, 40);
+    CHECK(hss.bg_set == 0 && hss.bg_num == 7); /* board 40: 00_08 */
+}
+
+#if !defined(_WIN32)   /* setenv/unsetenv are POSIX */
+static void t_e10_language_from_the_locale_settings(void) {
+    begin("E10/A9 language: LANGUAGE list and LC_ALL are read, not only LANG");
+    unsetenv("LC_ALL"); unsetenv("LC_MESSAGES"); unsetenv("LANG");
+    setenv("LANGUAGE", "ja:de_DE", 1);
+    i18n_init();
+    CHECK(i18n_get_language() == LANG_DE);
+    unsetenv("LANGUAGE");
+    setenv("LANG", "en_US.UTF-8", 1);
+    setenv("LC_ALL", "fr_FR.UTF-8", 1);
+    i18n_init();
+    CHECK(i18n_get_language() == LANG_FR);
+    unsetenv("LC_ALL"); unsetenv("LANG");
+    i18n_set_language(LANG_EN);
+}
+#endif
+
 int main(void) {
     printf("BrickBlaster — instrumental parity tests\n\n");
 
@@ -1023,6 +1108,12 @@ int main(void) {
     t_e15_victory_flc_is_not_skippable_and_duel_returns();
     t_e20_backspace_erases_the_last_letter();
     t_e06_e03_screen_music();
+    t_e04_shade_on_each_transition();
+    t_e04_shade_is_32_steps();
+    t_a11_menu_table_draws_get_random_3();
+#if !defined(_WIN32)
+    t_e10_language_from_the_locale_settings();
+#endif
 #if defined(__linux__)
     t_paths_init_outside_game_folder();
 #endif

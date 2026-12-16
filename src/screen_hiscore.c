@@ -11,6 +11,7 @@
 #include "font.h"
 #include "constants.h"
 #include "paths.h"
+#include "asm_random.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -94,27 +95,44 @@ char hiscore_name_char_at(const HiscoreScreenState *hs, int slot) {
 static BitmapFont s_font;
 static int s_font_ready = 0;
 
-/* Table columns — canvas coords (640×480). */
-#define COL_RANK    140
-#define COL_SCORE   185
-#define COL_LEVEL   290
-#define COL_NAME    330
-#define LETTER_W     15
-#define ROW_H        26
-#define ROW_START_Y  80
+/* Print_score (FONTE.ASM:187-206): the 15 struc_score lines are printed as
+ * one text — "000000  00  name..........." — from panel_hiscore_o =
+ * bord_x+8, bord_y+22 = (120, 22) (Blaster.inc:209, 445-446), 15 px per
+ * glyph (_Print adds edx = Fonte_size_x), 30 px per line (Fonte_Next_Line,
+ * FONTE.ASM:416). The name starts at column 12:
+ * name_pos_x = (bord_x+8)+(12*fonte_size_x) = 300 (HISCORE.ASM:227). */
+#define TABLE_X      120
+#define TABLE_Y       22
+#define LETTER_W      15
+#define ROW_H         30
+#define COL_NAME    (TABLE_X + 12 * LETTER_W)
+#define ROW_Y(i)    (TABLE_Y + (i) * ROW_H)
 
-/* Touch name-entry button bar (canvas coords). Five buttons centred at
- * the bottom of the canvas, shown only while name_entry_active. Covers
- * pen/tablet users who have no physical keyboard or gamepad.
- *   ◀ prev slot  ▶ next slot  ▲ prev letter  ▼ next letter  ✓ confirm
+/* Print_Cursor (HISCORE.ASM:358-382): Cursor_o = (486,19) of the sprite
+ * sheet (Blaster.inc:133), 15x22, alternating with the cell 15 px to its
+ * right every 10 frames (cursor_cli xor fonte_size_x). */
+#define CURSOR_SX   486
+#define CURSOR_SY    19
+
+/* create_border pillars (MAIN.ASM:5825-5852, Blaster.inc:362-365), stamped
+ * by load_file_fond (FILE.ASM:388) on every background, this one included.
+ * Same cells as draw.c. */
+static const Rectangle HS_BORDER_LEFT  = { 579, 610, 42, 96 };
+static const Rectangle HS_BORDER_RIGHT = { 579, 514, 42, 96 };
+
+/* Touch name-entry buttons — NOT in the 1999 game, kept on purpose
+ * (commit 3505838: pen/tablet players on a Windows Surface had no keyboard
+ * and were stuck on this screen). Get_name only reads typed characters.
+ * They stand in a column in the right margin, outside the pillars, so they
+ * cover none of the 15 table lines (the last one ends at y = 464).
+ *   << prev slot  >> next slot  - prev letter  + next letter  OK confirm
  * The player can also tap a name slot directly to focus it. */
-#define NE_BTN_Y    452
-#define NE_BTN_H     24
-#define NE_BTN_W     50
+#define NE_BTN_X    578
+#define NE_BTN_W     56
+#define NE_BTN_H     30
 #define NE_BTN_GAP   10
 #define NE_BTN_COUNT  5
-#define NE_BAR_W    (NE_BTN_COUNT * NE_BTN_W + (NE_BTN_COUNT - 1) * NE_BTN_GAP)
-#define NE_BTN_X0   ((640 - NE_BAR_W) / 2)
+#define NE_BTN_Y0   150
 
 enum { NE_BTN_PREV_SLOT, NE_BTN_NEXT_SLOT,
        NE_BTN_PREV_LETTER, NE_BTN_NEXT_LETTER,
@@ -138,27 +156,13 @@ void hiscore_screen_load(HiscoreScreenState *hs, Assets *game_assets) {
     if (!hs) return;
     if (hs->loaded) return;
 
-    /* FILE.ASM:403-441 Load_Picture_HiScore: `mov eax,3; call get_random;
-     * call load_file_fond` — picks one of 3 backgrounds from world-0 set
-     * (00_01, 00_02, 00_03). All three are space-world (world 0). */
-    hs->backgrounds[0] = LoadTexture(ASSETS_BASE "backgrounds/00_01.png");
-    if (hs->backgrounds[0].id == 0) return;
-    hs->backgrounds[1] = LoadTexture(ASSETS_BASE "backgrounds/00_02.png");
-    if (hs->backgrounds[1].id == 0) {
-        UnloadTexture(hs->backgrounds[0]);
-        return;
-    }
-    hs->backgrounds[2] = LoadTexture(ASSETS_BASE "backgrounds/00_03.png");
-    if (hs->backgrounds[2].id == 0) {
-        UnloadTexture(hs->backgrounds[0]);
-        UnloadTexture(hs->backgrounds[1]);
-        return;
-    }
-
-    /* Deliberately NOT asm_random: this random background is a port invention
-     * with no ASM call site — drawing from the shared 1999 stream here would
-     * shift every subsequent gameplay draw and break stream parity. */
-    hs->bg_index = GetRandomValue(0, 2);
+    /* Backgrounds, pillars and the cursor come from the game's assets:
+     * Load_Picture_HiScore reads the same 0W_0N.gif files and sprite sheet
+     * as the boards (FILE.ASM:403-441). Default: background 01 of world 0. */
+    hs->assets = game_assets;
+    hs->bg_set = 0;
+    hs->bg_num = 0;
+    hs->bg_from_menu = 0;
     hs->name_entry_active = 0;
     hs->name_entry_pos = 0;
     hs->cursor_blink = 0;
@@ -178,10 +182,23 @@ void hiscore_screen_load(HiscoreScreenState *hs, Assets *game_assets) {
 
 void hiscore_screen_unload(HiscoreScreenState *hs) {
     if (!hs || !hs->loaded) return;
-    UnloadTexture(hs->backgrounds[0]);
-    UnloadTexture(hs->backgrounds[1]);
-    UnloadTexture(hs->backgrounds[2]);
+    hs->assets = NULL;   /* owned by main */
     hs->loaded = 0;
+}
+
+void hiscore_screen_open_from_menu(HiscoreScreenState *hs, int world) {
+    if (!hs) return;
+    hs->bg_from_menu = 1;
+    hs->menu_world   = world;
+}
+
+void hiscore_screen_set_level_background(HiscoreScreenState *hs, int world, int level) {
+    if (!hs) return;
+    hs->bg_from_menu = 0;
+    hs->bg_set = world & 1;
+    /* next_fond / load_file_fond: `and eax,0111b`, the 8-file cycle
+     * (FILE.ASM:352-356), as draw_background does for the board. */
+    hs->bg_num = (level >= 1) ? (level - 1) % 8 : 0;
 }
 
 
@@ -229,6 +246,13 @@ static void hiscore_leave(ScreenState *state) {
 void hiscore_screen_update(ScreenState *state, HiscoreScreenState *hs, Hiscores *scores,
                            const FrameInput *input) {
     if (!state || !hs) return;
+    if (hs->bg_from_menu) {
+        /* FILE.ASM:437-439  mov eax,3 / call get_random / call load_file_fond:
+         * get_random is inclusive (MAIN.ASM:5102-5124), so 01..04. */
+        hs->bg_from_menu = 0;
+        hs->bg_set = hs->menu_world & 1;
+        hs->bg_num = asm_get_random(3);
+    }
     hs->cursor_blink++;
 
     if (!hs->name_entry_active) {
@@ -280,7 +304,7 @@ void hiscore_screen_update(ScreenState *state, HiscoreScreenState *hs, Hiscores 
     if (input->click_pressed) {
         Vector2 cp = letterbox_screen_to_canvas((Vector2){ input->click_screen_x,
                                                            input->click_screen_y });
-        int entry_row_y = ROW_START_Y + hs->entry_rank * ROW_H;
+        int entry_row_y = ROW_Y(hs->entry_rank);
         /* Tap on a letter slot → select that position. */
         for (int si = 0; si < INPUT_NAME_LEN; si++) {
             if (pt_in_rect(cp.x, cp.y, ne_slot_rect(si, entry_row_y))) {
@@ -373,8 +397,8 @@ static void draw_str(int x, int y, const char *s, Color tint) {
 
 /* Canvas-space rect of touch button idx (0..4). */
 static Rectangle ne_btn_rect(int idx) {
-    int x = NE_BTN_X0 + idx * (NE_BTN_W + NE_BTN_GAP);
-    return (Rectangle){ (float)x, (float)NE_BTN_Y, (float)NE_BTN_W, (float)NE_BTN_H };
+    int y = NE_BTN_Y0 + idx * (NE_BTN_H + NE_BTN_GAP);
+    return (Rectangle){ (float)NE_BTN_X, (float)y, (float)NE_BTN_W, (float)NE_BTN_H };
 }
 
 /* Canvas-space rect of a single name-slot at slot_idx on the entry row. */
@@ -387,101 +411,71 @@ static int pt_in_rect(float x, float y, Rectangle r) {
     return (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
 }
 
-/* HISCORE.ASM:195 - print_score — all rendered with FONTE. */
+/* HISCORE.ASM:189-195  _Display_score: background, then Print_score. */
 void hiscore_screen_draw(HiscoreScreenState *hs, Hiscores *scores, int mode) {
     if (!hs || !scores || !hs->loaded) return;
 
-    /* 1. Background + dark overlay */
-    Rectangle src = {0, 0, (float)hs->backgrounds[hs->bg_index].width,
-                            (float)hs->backgrounds[hs->bg_index].height};
-    Rectangle dst = {0, 0, SCREEN_W, SCREEN_H};
-    DrawTexturePro(hs->backgrounds[hs->bg_index], src, dst, (Vector2){0, 0}, 0.0f, WHITE);
-    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, (Color){0, 0, 0, 180});
-
-    /* 2. Title — FONTE (lowercase) */
-    draw_str(220, 4, "high scores", WHITE);
-
-    /* Hint: during name entry, show the confirm/cancel bindings so the
-     * player isn't stuck wondering how to submit their score. Drawn at
-     * y=30 just under the title — the old y=440 position overlapped row
-     * 14 (which ends at ~466 with 26-px row height and 22-px FONTE). */
-    if (hs->name_entry_active) {
-        draw_str(50, 30, "type name  -  enter or esc to save",
-                 (Color){200, 200, 200, 255});
-    } else {
-        draw_str(200, 30, "press any key to continue",
-                 (Color){200, 200, 200, 255});
+    /* 1. Background with its pillars. No veil, title, help line, column
+     * headers or ranks: the 1999 screen is the background and the 15 lines
+     * of Print_score. */
+    const Assets *a = hs->assets;
+    const Texture2D *bg = a ? assets_get_background(a, hs->bg_set, hs->bg_num) : NULL;
+    if (bg && a->backgrounds_loaded[hs->bg_set][hs->bg_num])
+        DrawTexture(*bg, 0, 0, WHITE);
+    else
+        ClearBackground(BLACK);
+    const Texture2D *sheet = NULL;
+    if (a && a->sprite_sheets_loaded[hs->bg_set]) sheet = &a->sprite_sheets[hs->bg_set];
+    if (sheet) {
+        for (int y = 0; y < SCREEN_H; y += (int)HS_BORDER_LEFT.height) {
+            DrawTextureRec(*sheet, HS_BORDER_LEFT,
+                           (Vector2){ (float)PLAY_X1 - HS_BORDER_LEFT.width, (float)y }, WHITE);
+            DrawTextureRec(*sheet, HS_BORDER_RIGHT,
+                           (Vector2){ (float)PLAY_X2, (float)y }, WHITE);
+        }
     }
 
-    /* 3. Column headers */
-    draw_str(COL_RANK,  ROW_START_Y - 26, "#", WHITE);
-    draw_str(COL_SCORE, ROW_START_Y - 26, "score", WHITE);
-    draw_str(COL_LEVEL, ROW_START_Y - 26, "lv", WHITE);
-    draw_str(COL_NAME,  ROW_START_Y - 26, "name", WHITE);
-
-    /* 4. Entries */
+    /* 2. Print_score: score_text, score_level and score_name of each line,
+     * printed as stored (HISCORE.ASM:479-485), in transparency. */
     for (int i = 0; i < HISCORE_ENTRIES; i++) {
         HiscoreEntry *e = &scores->entries[mode][i];
-        int y = ROW_START_Y + i * ROW_H;
+        int y = ROW_Y(i);
         int is_entry_row = hs->name_entry_active && i == hs->entry_rank;
-
-        /* Highlight active name-entry row */
-        if (is_entry_row) {
-            DrawRectangle(COL_RANK - 4, y - 2,
-                          COL_NAME + INPUT_NAME_LEN * LETTER_W - COL_RANK + 12,
-                          ROW_H - 2, (Color){80, 50, 120, 200});
-        }
-
-        Color tc = WHITE;
-        char buf[16];
-
-        /* Rank */
-        snprintf(buf, sizeof(buf), "%02d", i + 1);
-        draw_str(COL_RANK, y, buf, tc);
-
-        /* Score */
-        snprintf(buf, sizeof(buf), "%06d", e->value);
-        draw_str(COL_SCORE, y, buf, tc);
-
-        /* Level */
-        snprintf(buf, sizeof(buf), "%.2s", e->level_text);
-        /* lowercase for FONTE */
-        for (int k = 0; buf[k]; k++)
-            if (buf[k] >= 'A' && buf[k] <= 'Z') buf[k] += 32;
-        draw_str(COL_LEVEL, y, buf, tc);
-
-        /* Name */
-        if (is_entry_row) {
-            for (int j = 0; j < INPUT_NAME_LEN; j++) {
+        char line[8 + 4 + INPUT_NAME_LEN + 1];
+        memcpy(line, e->score_text, 8);
+        memcpy(line + 8, e->level_text, 4);
+        for (int j = 0; j < INPUT_NAME_LEN; j++) {
+            char c;
+            if (is_entry_row) {
                 int lv = hs->letter_values[j];
                 if (lv < 0 || lv >= NAME_CHARSET_SIZE) lv = NAME_SPACE_IDX;
-                char ch = s_name_charset[lv];
-                char letter[2] = { ch, '\0' };
-                int lx = COL_NAME + j * LETTER_W;
-
-                if (j == hs->name_entry_pos && (hs->cursor_blink / 10) % 2 == 0) {
-                    DrawRectangle(lx - 1, y - 1, LETTER_W, FONT_CHAR_H, WHITE);
-                    if (s_font_ready)
-                        font_draw_char(&s_font, letter[0], lx, y, (Color){40, 0, 60, 255});
-                } else {
-                    draw_str(lx, y, letter, WHITE);
-                }
+                c = s_name_charset[lv];
+            } else {
+                c = e->name[j];
             }
-            /* Cursor after the 15th letter (Print_Cursor draws at edi). */
-            if (hs->name_entry_pos >= INPUT_NAME_LEN && (hs->cursor_blink / 10) % 2 == 0)
-                DrawRectangle(COL_NAME + INPUT_NAME_LEN * LETTER_W - 1, y - 1,
-                              LETTER_W, FONT_CHAR_H, WHITE);
-        } else {
-            char name[INPUT_NAME_LEN + 1];
-            memcpy(name, e->name, INPUT_NAME_LEN);
-            name[INPUT_NAME_LEN] = '\0';
-            for (int k = 0; name[k]; k++)
-                if (name[k] >= 'A' && name[k] <= 'Z') name[k] += 32;
-            draw_str(COL_NAME, y, name, WHITE);
+            line[12 + j] = c;
+        }
+        line[sizeof(line) - 1] = '\0';
+        /* Names are stored lowercase (Get_name `or al,20h`); fold uppercase
+         * left by an older port save, which FONTE has no glyph for. */
+        for (int k = 0; line[k]; k++)
+            if (line[k] >= 'A' && line[k] <= 'Z') line[k] = (char)(line[k] + 32);
+        draw_str(TABLE_X, y, line, WHITE);
+
+        /* 3. Print_Cursor at edi, on the line being entered. */
+        if (is_entry_row && sheet) {
+            int pos = hs->name_entry_pos;
+            if (pos < 0) pos = 0;
+            if (pos > INPUT_NAME_LEN) pos = INPUT_NAME_LEN;
+            int cli = ((hs->cursor_blink / 10) & 1) ? LETTER_W : 0;
+            Rectangle src = { (float)(CURSOR_SX + cli), (float)CURSOR_SY,
+                              (float)LETTER_W, (float)FONT_CHAR_H };
+            DrawTextureRec(*sheet, src,
+                           (Vector2){ (float)(COL_NAME + pos * LETTER_W), (float)y }, WHITE);
         }
     }
 
-    /* 5. Touch button bar (only during name entry). */
+    /* 4. Touch button bar (port addition, see NE_BTN_*), name entry only. */
     if (hs->name_entry_active) {
         static const char *labels[NE_BTN_COUNT] = { "<<", ">>", "-", "+", "OK" };
         for (int bi = 0; bi < NE_BTN_COUNT; bi++) {
