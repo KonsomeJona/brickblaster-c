@@ -23,7 +23,8 @@
  *   credit_b   display_intro (MAIN.ASM:863-896): Shade_On of the last 32
  *              colours, 5 frames, Shade_On of the rest, then wait_click 150.
  * The fade-out of each picture is the Shade_Off that opens the next one
- * (the next GIF, or get_menu, MAIN.ASM:224-226). */
+ * (the next GIF, or get_menu, MAIN.ASM:224-226). The last slide has no
+ * fade-out here: get_menu's Shade_Off is played by main.c. */
 #define INTRO_ORIG_FADE              32
 #define INTRO_ORIG_MEDIA_IN          INTRO_ORIG_FADE
 #define INTRO_ORIG_MEDIA_HOLD       200
@@ -38,7 +39,7 @@ typedef struct {
     Texture2D credit_b;        /* assets/credits/credit_b.png — first credit letter */
     Texture2D takohi_logo;     /* TakoHi logo shown as final slide (compile-time opt) */
 
-    int       phase;           /* 0=media, 1=credit_b, 2=TakoHi, 3=done */
+    int       phase;           /* 0=media, 1=credit_b, 2=TakoHi */
     int       timer;           /* per-sub-step tick counter */
     int       skip;            /* key/click seen: end the wait of this slide */
     float     alpha;           /* fade-in/out alpha for current slide */

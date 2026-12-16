@@ -329,17 +329,22 @@ static void UpdateDrawFrame(void) {
     }
 #endif
 
-    /* Update music based on current state (BEFORE music_manager_update) */
-    screen_update_music(&state, &music);
+    /* A Shade_Off / Shade_On step: the 1999 game runs nothing but the vsync
+     * while the palette fades (DRAW.ASM:286-312, 338-353), so the last
+     * picture stays frozen and no input is read. The music keeps playing,
+     * and calc_random has already ticked above (wait_synchro). */
+    int shade_frozen = shade_step(&shade);
+
+    /* Update music based on current state (BEFORE music_manager_update).
+     * Not during a Shade_Off: the next screen loads its module after it
+     * (_Display_score: Shade_Off HISCORE.ASM:94/114, Load_Music 183), so the
+     * old one plays on over the fade. */
+    if (shade.phase != 1) screen_update_music(&state, &music);
 
     /* Update streaming music */
     music_manager_update(&music);
 
-    /* A Shade_Off / Shade_On step: the 1999 game runs nothing but the vsync
-     * while the palette fades (DRAW.ASM:296-321, 338-355), so the last
-     * picture stays frozen and no input is read. The music keeps playing,
-     * and calc_random has already ticked above (wait_synchro). */
-    if (shade_step(&shade)) {
+    if (shade_frozen) {
         dc.shade_level = shade.level;
         BeginDrawing();
         ClearBackground(BLACK);
@@ -677,6 +682,10 @@ static void UpdateDrawFrame(void) {
      * MAIN.ASM:1257-1276
      * --------------------------------------------------------------- */
     case STATE_PAUSED: {
+        /* The frozen game under the pause keeps its night palette: a quit to
+         * the menu from here starts Shade_Off from copy 16 (DRAW.ASM:282-285)
+         * even on the frames that break out before draw_frame_to_canvas. */
+        dc.night_on = game.night_active ? 1 : 0;
         /* Cooldown: ignore all unpause input for the first N frames after pausing.
          * Prevents the same tap that triggered pause from immediately unpausing. */
         /* Handle music/sfx toggle + resume/exit button taps every frame.
@@ -846,6 +855,11 @@ static void UpdateDrawFrame(void) {
     /* Entering a screen. */
     {
         static int prev_mode = -1;
+        /* iff_restart of the screen being entered, held back until its
+         * fades allow it: 1 = after the Shade_On (get_menu plays it after
+         * Shade_On, MAIN.ASM:258-260), 2 = after the Shade_Off (@@play_again,
+         * MAIN.ASM:1207, after Display_score's Shade_Off, HISCORE.ASM:120). */
+        static int restart_sfx = 0;
         if (shade.phase == 2) {
             shade_end_live_frame(&shade);   /* the dark live frame: Shade_On next */
         } else if (SHADE_ENABLED && shade.phase == 0 &&
@@ -872,14 +886,21 @@ static void UpdateDrawFrame(void) {
                  * the cursor back at (260,200), and iff_restart (MAIN.ASM:260). */
                 state.current_menu = 1;
                 menu_enter(&menu);
-                audio_play(&audio, SFX_RESTART);
+                restart_sfx = 1;
             } else if (state.game_mode == STATE_READY_TO_PLAY &&
                        (prev_mode == STATE_HISCORE || prev_mode == STATE_GAME_OVER)) {
                 /* @@play_again, the new game after a game over
                  * (MAIN.ASM:1206-1207  play_sound iff_restart). */
-                audio_play(&audio, SFX_RESTART);
+                restart_sfx = 2;
+            } else {
+                restart_sfx = 0;
             }
             prev_mode = (int)state.game_mode;
+        }
+        if ((restart_sfx == 1 && shade.phase == 0) ||
+            (restart_sfx == 2 && shade.phase != 1)) {
+            audio_play(&audio, SFX_RESTART);
+            restart_sfx = 0;
         }
     }
 
@@ -1149,7 +1170,7 @@ int main(void) {
     /* Quit from the menu: MAIN.ASM:204-208 @@exit — shade_volume,On then
      * Shade_Off: 32 palette steps, and at each one Master_Volume (music) and
      * Master_Volume_Sfx take Master_Volume - 2 while that stays >= 0
-     * (DRAW.ASM:309-317). Closing the window is not a menu choice: no fade. */
+     * (DRAW.ASM:298-308). Closing the window is not a menu choice: no fade. */
     if (SHADE_ENABLED && state.quit_requested && !WindowShouldClose()) {
         int vol = state.music_volume;
         for (int k = 0; k < SHADE_STEPS; k++) {

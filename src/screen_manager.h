@@ -79,7 +79,7 @@ void screen_update_music(ScreenState *state, MusicManager *music);
  * port's assets are the 6-bit palette times 4, so copy k is a subtraction of
  * 8*k from each 8-bit channel (draw.c applies it to the whole picture).
  * Night (MAIN.ASM:6650-6658) is copy 16, and Shade_Off starts from 16 when
- * night is on (DRAW.ASM:303-307).
+ * night is on (DRAW.ASM:282-285).
  * ------------------------------------------------------------------------- */
 #define SHADE_OUT   1   /* Shade_Off over the picture that was on screen */
 #define SHADE_IN    2   /* Shade_On over the first picture of the next one */

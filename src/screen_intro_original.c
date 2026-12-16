@@ -91,7 +91,9 @@ static int update_fade_slide(IntroOriginalAssets *a, int fade_in, int hold,
         a->alpha = 1.0f - (float)(t - fade_in - hold) / (float)fade_out;
         return 0;
     }
-    a->alpha = 0.0f;
+    /* fade_out 0: the slide is faded out by the next screen's Shade_Off, so
+     * its last picture stays at full strength for that fade to start from. */
+    a->alpha = fade_out ? 0.0f : 1.0f;
     return 1;
 }
 
@@ -126,23 +128,28 @@ void intro_original_update(ScreenState *state, IntroOriginalAssets *a,
         return;
     }
 
-    /* Phase 1 — first credit letter (MAIN.ASM:56 File_Credit_B). */
+    /* Phase 1 — first credit letter (MAIN.ASM:56 File_Credit_B).
+     * display_Intro has no Shade_Off of its own (MAIN.ASM:862-892): credit_b
+     * is faded out once, by get_menu's Shade_Off (MAIN.ASM:224-226), which
+     * main.c plays on the way to the menu. Only when the TakoHi slide comes
+     * between them does credit_b fade out here, as a GIF before the next. */
     if (a->phase == 1) {
+        int takohi = (a->takohi_logo.id != 0);
         if (a->credit_b.id == 0 ||
             update_fade_slide(a, INTRO_ORIG_CREDIT_B_IN, INTRO_ORIG_CREDIT_B_HOLD,
-                              INTRO_ORIG_FADE))
-            next_phase(a, 0);   /* credit_b's fade-out belongs to get_menu */
+                              takohi ? INTRO_ORIG_FADE : 0)) {
+            if (takohi) next_phase(a, 0);
+            else        goto_menu(state);   /* credit_b stays drawn */
+        }
         return;
     }
 
-    /* Phase 2 — TakoHi logo + URL (compile-time opt, porter credit). */
+    /* Phase 2 — TakoHi logo + URL (compile-time opt, porter credit). Its
+     * fade-out is get_menu's Shade_Off, as for credit_b without it. */
     if (a->phase == 2) {
         if (a->takohi_logo.id == 0 ||
-            update_fade_slide(a, INTRO_ORIG_TAKOHI_FADE, INTRO_ORIG_TAKOHI_HOLD,
-                              INTRO_ORIG_TAKOHI_FADE)) {
-            a->phase = 3;
-            goto_menu(state);
-        }
+            update_fade_slide(a, INTRO_ORIG_TAKOHI_FADE, INTRO_ORIG_TAKOHI_HOLD, 0))
+            goto_menu(state);   /* the slide stays drawn */
     }
 }
 

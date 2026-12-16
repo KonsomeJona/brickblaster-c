@@ -113,7 +113,7 @@ void shade_start(ShadeFx *s, int flags, int night) {
     s->fade_in = (flags & SHADE_IN) ? 1 : 0;
     if (flags & SHADE_OUT) {
         s->phase = 1;
-        /* DRAW.ASM:303-307  night on: start from copy 16, night off. */
+        /* DRAW.ASM:282-285  night on: start from copy 16, night off. */
         s->level = night ? SHADE_NIGHT - 1 : -1;
     } else {
         s->phase = 2;   /* straight to the dark live frame, then Shade_On */

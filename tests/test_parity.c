@@ -904,7 +904,7 @@ static void t_e09_credits_key_in_fade_out_ends_next_picture(void) {
 }
 
 static void t_e14_intro_key_in_media_fade_out_ends_credit_b(void) {
-    begin("E14 boot intro: a key in the fade-out of Media.gif ends the wait of credit_b (MAIN.ASM:54-57, 868-870)");
+    begin("E14/E04 boot intro: a key in the fade-out of Media.gif ends the wait of credit_b (MAIN.ASM:54-57, 868-870); credit_b is faded out once, by get_menu's Shade_Off (MAIN.ASM:224-226)");
     IntroOriginalAssets a; memset(&a, 0, sizeof(a));
     a.loaded = 1; a.media_splash.id = 1; a.credit_b.id = 1; a.takohi_logo.id = 0;
     ScreenState st; screen_state_init(&st);
@@ -916,11 +916,29 @@ static void t_e14_intro_key_in_media_fade_out_ends_credit_b(void) {
     CHECK(a.phase == 0);
     for (f = 0; f < 100 && a.phase == 0; f++) intro_original_update(&st, &a, &idle);
     CHECK(a.phase == 1);
-    /* credit_b: fade-in 32+5+32 = 69, then the wait is skipped: fade-out 32 */
-    for (f = 0; f < 69 + 150 + 32 + 5 && a.phase == 1; f++)
+    /* credit_b: fade-in 32+5+32 = 69, then the wait is skipped. Its fade-out
+     * is get_menu's Shade_Off (MAIN.ASM:224-226), played by the screen
+     * shade, not by the intro: the picture stays at full strength. */
+    for (f = 0; f < 69 + 150 + 32 + 5 && st.game_mode == STATE_INTRO_ORIGINAL; f++)
         intro_original_update(&st, &a, &idle);
-    CHECK(a.phase == 2);                         /* credit_b is over */
-    CHECK(f == 69 + 32);
+    CHECK(st.game_mode == STATE_MENU);
+    CHECK(f == 69);
+    CHECK(a.phase == 1 && a.alpha == 1.0f);      /* credit_b still drawn */
+    CHECK(screen_shade_for_transition(STATE_INTRO_ORIGINAL, STATE_MENU)
+          == (SHADE_OUT | SHADE_IN));
+    /* With the TakoHi slide (port addition): credit_b's fade-out stands for
+     * the slide's Shade_Off, and the slide's own fade-out is get_menu's
+     * Shade_Off: one fade to black, not two. */
+    memset(&a, 0, sizeof(a));
+    a.loaded = 1; a.media_splash.id = 0; a.credit_b.id = 1; a.takohi_logo.id = 1;
+    screen_state_init(&st);
+    intro_original_update(&st, &a, &idle);      /* no Media.gif: credit_b next */
+    for (f = 0; f < 1000 && a.phase == 1; f++) intro_original_update(&st, &a, &idle);
+    CHECK(f == 69 + 150 + 32);
+    for (f = 0; f < 1000 && st.game_mode == STATE_INTRO_ORIGINAL; f++)
+        intro_original_update(&st, &a, &idle);
+    CHECK(f == 20 + 120);
+    CHECK(a.phase == 2 && a.alpha == 1.0f);      /* TakoHi still drawn */
 }
 
 static void t_e15_victory_flc_is_not_skippable_and_duel_returns(void) {
@@ -1000,7 +1018,7 @@ static void t_e04_shade_on_each_transition(void) {
 }
 
 static void t_e04_shade_is_32_steps(void) {
-    begin("E04/E08 Shade_Off = copies 0..31, Shade_On = 31..0, from 16 when night is on (DRAW.ASM:296-355, 303-307)");
+    begin("E04/E08 Shade_Off = copies 0..31, Shade_On = 31..0, from 16 when night is on (DRAW.ASM:286-312, 338-353, 282-285)");
     ShadeFx s; memset(&s, 0, sizeof(s));
     int frozen = 0, k, ok = 1;
     shade_start(&s, SHADE_OUT | SHADE_IN, 0);
