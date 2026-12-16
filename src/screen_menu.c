@@ -82,7 +82,8 @@ static StringId menu_label(int menu, int btn) {
     static const StringId M5[4] = { STR_M_EASY, STR_M_MEDIUM, STR_M_HARD, STR_M_CANCEL };
     /* menu 6 misc: hiscore/hiscore-coop/credits/cancel
      * constants.h:410-413 / MAIN.ASM:6913-6941 — slot b is Hiscore-Coop, not Editor.
-     * Editor (EDITOR.ASM) is reachable via F2 keyboard shortcut — see main loop. */
+     * The 1999 editor was never in a menu (key `e` in play with Editor_Flag = 1,
+     * MAIN.ASM:1108-1111); the port does not offer it, see screen_editor.c. */
     static const StringId M6[4] = { STR_M_HISCORES, STR_M_HISCORES_COOP, STR_M_CREDITS, STR_M_CANCEL };
     /* menu 7 joystick: analogic/numeric/-/cancel */
     static const StringId M7[4] = { STR_M_ANALOGIC, STR_M_NUMERIC, STR_M_BLANK, STR_M_CANCEL };
@@ -93,6 +94,60 @@ static StringId menu_label(int menu, int btn) {
         case 7: return M7[btn]; default: return STR_M_BLANK;
     }
 }
+/* Leading spaces of each 22-character menu_text / menu_text_2 string in the
+ * shipped Blaster_en.cfg, Blaster.cfg (FR) and Blaster_es.cfg, indexed
+ * [language][menu-1][button][0 = label, 1 = title]. FONTE prints those
+ * strings as they are (FONTE.ASM:240-275), padding included, so this is where
+ * each word lands. Languages the 1999 game did not have centre by rule. */
+static const unsigned char MENU_LEAD[3][7][4][2] = {
+    /* EN */ {
+        {{9,6}, {9,6}, {5,6}, {9,6}},
+        {{6,7}, {3,7}, {3,7}, {8,7}},
+        {{7,4}, {7,4}, {7,4}, {8,4}},
+        {{8,5}, {8,5}, {0,5}, {8,5}},
+        {{9,5}, {8,5}, {9,5}, {8,5}},
+        {{5,4}, {3,4}, {7,4}, {8,4}},
+        {{7,6}, {7,6}, {0,6}, {8,6}} },
+    /* FR */ {
+        {{8,4}, {9,4}, {8,4}, {7,4}},
+        {{6,7}, {0,7}, {1,7}, {8,7}},
+        {{6,2}, {8,2}, {7,2}, {8,2}},
+        {{8,4}, {8,4}, {0,4}, {8,5}},
+        {{8,6}, {8,6}, {6,6}, {8,6}},
+        {{3,8}, {0,8}, {7,8}, {8,8}},
+        {{5,7}, {6,7}, {0,7}, {8,7}} },
+    /* ES */ {
+        {{9,4}, {9,4}, {8,4}, {6,4}},
+        {{6,7}, {0,7}, {0,7}, {8,7}},
+        {{6,0}, {8,0}, {7,0}, {8,0}},
+        {{8,4}, {8,4}, {0,4}, {8,4}},
+        {{8,6}, {8,6}, {7,6}, {8,6}},
+        {{3,7}, {0,7}, {7,7}, {8,7}},
+        {{6,7}, {6,7}, {0,7}, {8,7}} }
+};
+
+static int menu_lang_slot(void) {
+    switch (i18n_get_language()) {
+        case LANG_EN: return 0;
+        case LANG_FR: return 1;
+        case LANG_ES: return 2;
+        default:      return -1;
+    }
+}
+
+/* x of a 22-character FONTE field starting at x0 that holds s. */
+static int menu_text_x(int x0, const char *s, int menu, int btn, int which) {
+    int slot = menu_lang_slot();
+    int lead;
+    if (slot >= 0 && menu >= 1 && menu <= 7 && btn >= 0 && btn <= 3) {
+        lead = MENU_LEAD[slot][menu - 1][btn][which];
+    } else {
+        int n = (int)strlen(s);
+        lead = (n < 22) ? (22 - n) / 2 : 0;
+    }
+    return x0 + lead * FONT_CHAR_W;
+}
+
 static StringId menu_title(int menu) {
     switch (menu) {
         case 1: return STR_M_TITLE_1; case 2: return STR_M_TITLE_2;
@@ -102,6 +157,15 @@ static StringId menu_title(int menu) {
     }
 }
 
+/* menu_text_2 is stored per BUTTON. Every button of a menu carries that
+ * menu's title, except "retour" of menu 4 in the French Blaster.cfg, which
+ * reads "select world" (Blaster.cfg menu_text_4d). */
+static const char *menu_button_title(int menu, int btn) {
+    if (menu == 4 && btn == 3 && i18n_get_language() == LANG_FR)
+        return "select world";
+    return i18n(menu_title(menu));
+}
+
 /* --- Asset management --- */
 
 void menu_assets_load(MenuAssets *m, Assets *game_assets) {
@@ -109,15 +173,32 @@ void menu_assets_load(MenuAssets *m, Assets *game_assets) {
     m->assets = game_assets;
     m->menu_bg = LoadTexture(ASSETS_BASE "sprites/Blaster.png");
     m->menu_bg_loaded = (m->menu_bg.id != 0);
-    m->hover_button = -1;
-    m->cursor_x = SCREEN_W / 2;
-    m->cursor_y = SCREEN_H / 2;
-    m->idle_frames = 0;
+    menu_enter(m);
     m->font_ready = 0;
     if (game_assets && game_assets->font_sheet_loaded) {
         font_init(&m->font, &game_assets->font_sheet);
         m->font_ready = 1;
     }
+}
+
+/* get_menu (MAIN.ASM:221-268), run on every return to the menu:
+ * current_menu = 1 (MAIN.ASM:262), Init_Cursor_Menu puts the cursor at
+ * (260,200) (MAIN.ASM:721-722), and the title strip starts empty — a title
+ * only appears once a button has been pointed at (Print_menu, FONTE.ASM:243-275). */
+void menu_enter(MenuAssets *m) {
+    if (!m) return;
+    m->hover_button  = -1;
+    m->cursor_x      = 260;
+    m->cursor_y      = 200;
+    m->last_cursor_x = m->cursor_x;
+    m->last_cursor_y = m->cursor_y;
+    m->idle_frames   = 0;
+    m->title_menu    = 0;
+    m->title_btn     = -1;
+    /* The pointer takes over only once it moves (see menu_handle_input). */
+    Vector2 mp = GetMousePosition();
+    m->last_mouse_x  = mp.x;
+    m->last_mouse_y  = mp.y;
 }
 
 void menu_assets_unload(MenuAssets *m) {
@@ -215,9 +296,6 @@ static void menu_apply_action(ScreenState *state, int menu, int btn) {
                 case 2: state->game_mode = STATE_CREDITS; break;
                 case 3: state->current_menu = 1; break;
             }
-            /* TODO: wire Editor (STATE_EDIT) to F2 key or a separate menu slot —
-             * Editor was not in MAIN.ASM menu 6 originally (EDITOR.ASM reached
-             * via a separate entry). */
             break;
         case 7: /* joystick — analogic/numeric both confirm and return to world */
             switch (btn) {
@@ -247,16 +325,23 @@ void menu_handle_input(ScreenState *state, MenuAssets *m, AudioState *audio,
     }
 
     /* Mouse / touch position → hover button. */
-    Vector2 mp = (GetTouchPointCount() > 0) ? GetTouchPosition(0)
-                                            : GetMousePosition();
+    int touching = (GetTouchPointCount() > 0);
+    Vector2 mp = touching ? GetTouchPosition(0) : GetMousePosition();
     Vector2 cp = screen_to_canvas((int)mp.x, (int)mp.y);
     int has_pointer = (cp.x >= 0 && cp.x < SCREEN_W && cp.y >= 0 && cp.y < SCREEN_H);
-    if (has_pointer) {
+    /* The cursor keeps its (260,200) start until the mouse actually moves or
+     * a finger touches, so the reset done by menu_enter is visible. */
+    int pointer_moved = touching || input->click_pressed ||
+                        mp.x != m->last_mouse_x || mp.y != m->last_mouse_y;
+    if (!touching) { m->last_mouse_x = mp.x; m->last_mouse_y = mp.y; }
+    if (has_pointer && pointer_moved) {
         m->cursor_x = (int)cp.x;
         m->cursor_y = (int)cp.y;
     }
 
-    int hover = has_pointer ? hit_test_button(m->cursor_x, m->cursor_y) : -1;
+    /* detect_button tests the cursor sprite's position itself
+     * (MAIN.ASM:603-614), wherever it came from. */
+    int hover = hit_test_button(m->cursor_x, m->cursor_y);
 
     /* Keyboard arrows / D-pad cycle the 2x2 grid. */
     int kb_changed = 0;
@@ -272,8 +357,14 @@ void menu_handle_input(ScreenState *state, MenuAssets *m, AudioState *audio,
         Rectangle r = BTN_RECT[sel];
         m->cursor_x = (int)(r.x + r.width / 2);
         m->cursor_y = (int)(r.y + r.height / 2);
-    } else if (hover >= 0) {
+    } else {
         m->hover_button = hover;
+    }
+    /* Print_menu keeps the last title printed (FONTE.ASM:264-273): pointing
+     * at no button clears the label, not the title. */
+    if (m->hover_button >= 0) {
+        m->title_menu = menu;
+        m->title_btn  = m->hover_button;
     }
 
     /* Music VU meter drag — MAIN.ASM:649-689 detect_button_music, called from
@@ -381,11 +472,6 @@ static void blit(Texture2D tex, Rectangle src, float dst_x, float dst_y, Color t
     DrawTexturePro(tex, src, dst, (Vector2){0, 0}, 0.0f, tint);
 }
 
-static void draw_centered_string(BitmapFont *font, const char *s, int cx, int y, Color tint) {
-    int w = font_string_width(font, s);
-    font_draw_string(font, s, cx - w / 2, y, tint);
-}
-
 void menu_draw(ScreenState *state, MenuAssets *m) {
     if (!state || !m) return;
 
@@ -425,6 +511,14 @@ void menu_draw(ScreenState *state, MenuAssets *m) {
         blit(m->assets->menu_image, vsrc, MUSIC_VU_X, MUSIC_VU_Y, WHITE);
     }
 
+    /* 1d. Music note beside the VU meter — MAIN.ASM:249-254 draw_shape of
+     * panel_note: 11x11 taken from MENU at (467,26), put at (468,441)
+     * (Blaster.inc:35-39). */
+    if (m->assets && m->assets->menu_image_loaded) {
+        Rectangle nsrc = { 467, 26, 11, 11 };
+        blit(m->assets->menu_image, nsrc, 468, 441, WHITE);
+    }
+
     /* 2. Menu icon (259x260) at (189, 141), source from MENU.png. */
     if (m->assets && m->assets->menu_image_loaded) {
         Rectangle isrc = ICON_SRC[MENU_TO_ICON[menu]];
@@ -446,44 +540,43 @@ void menu_draw(ScreenState *state, MenuAssets *m) {
         DrawCircleLines((int)cx, (int)cy, radius - 1, (Color){255, 255, 255, a});
     }
 
-    /* 4. Cursor (14x18) pointer sprite. */
+    /* 4. Cursor (14x18) pointer sprite. Its top-left corner IS the cursor
+     * position that detect_button tests (MAIN.ASM:603-614). */
     if (m->assets && m->assets->menu_image_loaded) {
         Rectangle csrc = { CURSOR_SRC_X, CURSOR_SRC_Y, CURSOR_W, CURSOR_H };
-        float cx = m->cursor_x - CURSOR_W / 2.0f;
-        float cy = m->cursor_y - CURSOR_H / 2.0f;
-        blit(m->assets->menu_image, csrc, cx, cy, WHITE);
+        blit(m->assets->menu_image, csrc, (float)m->cursor_x, (float)m->cursor_y, WHITE);
     }
 
-    /* 5. Text: menu title stays pinned in the bottom bar, hovered-button
-     * label follows the cursor per MAIN.ASM:555-567 refresh_text:
-     *   panel_info.y = cursor.y + cursor_menu_size_y
-     *   panel_info.x = cursor.x - panel_menu_size_x/2 + cursor_menu_size_x/2
-     * which centers the label strip around the cursor column. */
+    /* 5. Text, both printed by Print_menu (FONTE.ASM:243-275) with the
+     * .cfg strings as they are, 22 characters, padding included:
+     *  - the label of the button under the cursor in Panel_Info, which
+     *    refresh_text (MAIN.ASM:555-565) puts at
+     *      x = cursor.x - panel_menu_size_x/2 + cursor_menu_size_x/2
+     *      y = cursor.y + cursor_menu_size_y
+     *    (Init_Cursor_Menu bounds that sprite to 0..screen_x-330);
+     *  - the title of that button in Panel_Score at panel_menu2_pos =
+     *    (155+8, 446) (Blaster.inc:60-64), left as it is when the cursor
+     *    leaves the buttons, and empty until a first button is pointed at. */
     if (m->font_ready) {
         BitmapFont *font = &m->font;
 
-        const char *title = i18n(menu_title(menu));
-        const char *label = (m->hover_button >= 0)
-                          ? i18n(menu_label(menu, m->hover_button))
-                          : "";
+        if (m->title_btn >= 0) {
+            const char *title = menu_button_title(m->title_menu, m->title_btn);
+            font_draw_string(font, title,
+                             menu_text_x(163, title, m->title_menu, m->title_btn, 1),
+                             446, WHITE);
+        }
 
-        /* Menu title at panel_menu (Blaster.inc:55-58): 330x22 at (155, 446),
-         * printed straight over the artwork with `transparence = On` — there
-         * is no backing plate in the original. The port used to paint a
-         * full-width black strip from y=458, which covered the music panel
-         * at (437,454) entirely. The art under the title averages ~60/255
-         * luminance, so white FONTE stays legible without it. */
-        draw_centered_string(font, title, 155 + 330 / 2, 446, WHITE);
-
-        /* Hovered label trails the cursor. Also unplated: FONTE prints with
-         * transparence throughout (FONTE.ASM:177). */
-        if (m->hover_button >= 0 && label && label[0]) {
-            int lw      = font_string_width(font, label);
-            int label_x = (int)m->cursor_x;
-            int label_y = (int)m->cursor_y + CURSOR_H;
-            if (label_x - lw / 2 < 4)             label_x = 4 + lw / 2;
-            if (label_x + lw / 2 > SCREEN_W - 4)  label_x = SCREEN_W - 4 - lw / 2;
-            draw_centered_string(font, label, label_x, label_y, WHITE);
+        if (m->hover_button >= 0) {
+            const char *label = i18n(menu_label(menu, m->hover_button));
+            if (label && label[0]) {
+                int px = m->cursor_x - 330 / 2 + CURSOR_W / 2;
+                if (px < 0) px = 0;
+                if (px > SCREEN_W - 330) px = SCREEN_W - 330;
+                font_draw_string(font, label,
+                                 menu_text_x(px, label, menu, m->hover_button, 0),
+                                 m->cursor_y + CURSOR_H, WHITE);
+            }
         }
     }
 }

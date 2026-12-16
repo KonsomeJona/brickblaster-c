@@ -33,10 +33,14 @@ typedef struct {
     int cursor_x, cursor_y; /* cursor position in canvas coords (for mouse display) */
     int idle_frames;     /* frames since last interaction (attract-mode demo) */
     int last_cursor_x, last_cursor_y; /* MAIN.ASM:586-587  back_x / back_y */
+    float last_mouse_x, last_mouse_y; /* window mouse position last frame */
+    int title_menu, title_btn;        /* button whose title is shown, -1 none */
 } MenuAssets;
 
 void menu_assets_load(MenuAssets *assets, Assets *game_assets);
 void menu_assets_unload(MenuAssets *assets);
+/* Reset done by get_menu on every return to the menu (MAIN.ASM:221-268). */
+void menu_enter(MenuAssets *assets);
 void menu_handle_input(ScreenState *state, MenuAssets *assets, AudioState *audio,
                        const FrameInput *input);
 void menu_draw(ScreenState *state, MenuAssets *assets);

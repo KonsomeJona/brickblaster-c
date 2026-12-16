@@ -63,5 +63,9 @@ typedef struct {
 /* Initialize screen state */
 void screen_state_init(ScreenState *state);
 
+/* Track wanted for the current state (a MusicTrack), or -1 to keep the
+ * one that is playing. */
+int screen_desired_music(const ScreenState *state);
+
 /* Update music based on current state */
 void screen_update_music(ScreenState *state, MusicManager *music);

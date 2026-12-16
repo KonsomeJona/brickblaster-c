@@ -20,6 +20,9 @@
 #include "../src/collision.h"
 #include "../src/settings.h"
 #include "../src/asm_random.h"
+#include "../src/screen_final.h"
+#include "../src/screen_hiscore.h"
+#include "../src/screen_manager.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -812,6 +815,81 @@ static void t_c11_ship_materialises_at_board_start(void) {
     CHECK(g.paddle.telepod_timer == 10);
 }
 
+/* --- L3 screens: end-of-game flow, name entry, music (audit E01 E03 E06 E15 E20) --- */
+
+static void t_e01_victory_enters_and_saves_the_name(void) {
+    begin("E01 victory: _Display_score inserts the score and opens the name entry, then the menu (HISCORE.ASM:81, 186-201; MAIN.ASM:928-929)");
+    ScreenState st; screen_state_init(&st);
+    st.game_mode = STATE_FINAL; st.nbs_player = 1; st.dual_flag = 0;
+    FinalAssets fa; memset(&fa, 0, sizeof(fa));
+    fa.phase = FINAL_PHASE_MODAL;            /* final_text is on screen */
+    HiscoreScreenState hss; memset(&hss, 0, sizeof(hss));
+    Hiscores scores; hiscore_init_defaults(&scores);
+    FrameInput fi = idle_input(); fi.click_pressed = 1;
+    final_update(&st, &fa, &fi, &hss, &scores, 5000, 40);
+    CHECK(st.game_mode == STATE_HISCORE);
+    CHECK(hss.name_entry_active == 1);
+    CHECK(hss.entry_rank == 0);
+    CHECK(scores.entries[0][0].value == 5000);
+    CHECK(memcmp(scores.entries[0][0].level_text, "40", 2) == 0);
+    CHECK(st.hiscore_from_game == 0);       /* next_level: ret -> intro -> menu */
+}
+
+static void t_e15_victory_flc_is_not_skippable_and_duel_returns(void) {
+    begin("E15 Blaster.flc: 385 frames, no input read; duel leaves right after it (FILE.ASM:150-176, HISCORE.ASM:28-29)");
+    Texture2D dummy[1]; memset(dummy, 0, sizeof(dummy));
+    ScreenState st; screen_state_init(&st);
+    st.game_mode = STATE_FINAL; st.nbs_player = 1; st.dual_flag = 0;
+    FinalAssets fa; memset(&fa, 0, sizeof(fa));
+    fa.loaded = 1; fa.phase = FINAL_PHASE_ANIM;
+    fa.final_anim.frames = dummy; fa.final_anim.frame_count = 385;
+    fa.final_anim.frame_interval = 5.0f / 60.0f; fa.final_anim.current_frame = 10;
+    HiscoreScreenState hss; memset(&hss, 0, sizeof(hss));
+    Hiscores scores; hiscore_init_defaults(&scores);
+    FrameInput fi = idle_input(); fi.click_pressed = 1;
+    final_update(&st, &fa, &fi, &hss, &scores, 5000, 40);
+    CHECK(fa.phase == FINAL_PHASE_ANIM);     /* a click does not cut the FLC */
+    CHECK(st.game_mode == STATE_FINAL);
+
+    /* duel: the FLC ends, no final_text and no click wait */
+    st.dual_flag = 1; st.nbs_player = 2;
+    fa.final_anim.current_frame = 385;       /* last frame shown */
+    fi = idle_input();
+    final_update(&st, &fa, &fi, &hss, &scores, 5000, 40);
+    CHECK(st.game_mode == STATE_MENU);
+}
+
+static void t_e20_backspace_erases_the_last_letter(void) {
+    begin("E20 Get_name @@del: dec edi / mov [edi],' ' erases the LAST typed letter (HISCORE.ASM:325-331)");
+    HiscoreScreenState hss; memset(&hss, 0, sizeof(hss));
+    hiscore_blank_name_entry(&hss);
+    hiscore_name_type_char(&hss, 'a');
+    hiscore_name_type_char(&hss, 'b');
+    hiscore_name_backspace(&hss);
+    CHECK(hiscore_name_char_at(&hss, 0) == 'a');
+    CHECK(hiscore_name_char_at(&hss, 1) == ' ');
+    CHECK(hss.name_entry_pos == 1);
+    /* 15 letters, then Backspace removes the 15th (stosb stops at name_size) */
+    hiscore_blank_name_entry(&hss); hss.name_entry_pos = 0;
+    int k;
+    for (k = 0; k < 16; k++) hiscore_name_type_char(&hss, 'a' + k);
+    CHECK(hiscore_name_char_at(&hss, 14) == 'o');   /* 16th key refused */
+    hiscore_name_backspace(&hss);
+    CHECK(hiscore_name_char_at(&hss, 14) == ' ');
+    CHECK(hiscore_name_char_at(&hss, 13) == 'n');
+}
+
+static void t_e06_e03_screen_music(void) {
+    begin("E06 demo keeps blaster.mod (MAIN.ASM:85-105); E03 duel game over plays rain.mod (HISCORE.ASM:124-126)");
+    ScreenState st; screen_state_init(&st);
+    st.game_mode = STATE_PLAYING; st.world = 0; st.demo_flag = 1;
+    CHECK(screen_desired_music(&st) == MUSIC_BLASTER);
+    st.demo_flag = 0;
+    CHECK(screen_desired_music(&st) == MUSIC_THELAST);
+    st.game_mode = STATE_GAME_OVER; st.nbs_player = 2; st.dual_flag = 1;
+    CHECK(screen_desired_music(&st) == MUSIC_RAIN);
+}
+
 int main(void) {
     printf("BrickBlaster — instrumental parity tests\n\n");
 
@@ -852,6 +930,10 @@ int main(void) {
     t_c18_one_shot_per_click();
     t_c19_monster_box_is_inclusive();
     t_c20_c14_bonus_life_next_frame_with_banner();
+    t_e01_victory_enters_and_saves_the_name();
+    t_e15_victory_flc_is_not_skippable_and_duel_returns();
+    t_e20_backspace_erases_the_last_letter();
+    t_e06_e03_screen_music();
 #if defined(__linux__)
     t_paths_init_outside_game_folder();
 #endif

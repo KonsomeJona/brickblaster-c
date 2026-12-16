@@ -56,6 +56,10 @@ typedef struct {
 
     /* Animation tick counter — mirrors DRAW.ASM:Refresh_Sprites frame counter */
     int             frame;
+
+    /* 1 = leave the bricks out (remove_wall, HISCORE.ASM:128 and 158-174:
+     * the duel result panel is shown over the bare play area). */
+    int             hide_bricks;
 } DrawContext;
 
 /*

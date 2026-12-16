@@ -1,13 +1,14 @@
 /* screen_final.c — Victory animation screen
  *
  * FILE.ASM:118-183 Blaster.flc victory animation
- * HISCORE.ASM:5-83 Display_score_from_final — wraps FLC with final_text /
- *                  final_dual modal screens.
- *
- * P1-ASM-21/22 fix: duel now plays the FLC too, and both solo/coop and duel
- * show a FONTE-rendered text panel (final_text / final_dual) after the
- * animation. Click or ~5 s auto-advance to STATE_HISCORE (solo/coop) or
- * STATE_MENU (duel — duel scores must not contaminate leaderboards).
+ * HISCORE.ASM:5-83 Display_score_from_final:
+ *   - duel: the FLC, then straight back (HISCORE.ASM:28-29 je @@exit) —
+ *     next_level returns and the game goes back to the menu;
+ *   - solo/coop: the FLC, final_text on a black screen until a click
+ *     (HISCORE.ASM:31-53), then _display_score — the score table with the
+ *     name entry and save (HISCORE.ASM:81, 178-212), then the menu.
+ * The final_dual panel belongs to the duel GAME OVER (Display_score,
+ * HISCORE.ASM:106-154), drawn by final_draw_dual_gameover.
  */
 
 #include "screen_final.h"
@@ -19,19 +20,14 @@
 #include <stdio.h>
 #include <string.h>
 
-/* FILE.ASM:164 `mov ecx,417-33` → 384 frames rendered after the first
- * uncompressed keyframe, not 418. P1-ASM-27. */
-#define FINAL_FRAME_COUNT 384
+/* FILE.ASM:156-176  First_Frame_Fli, then `mov ecx,417-33` → 384 calls
+ * to Next_Frame_Fli: 385 frames in all (assets/final holds 418). */
+#define FINAL_FRAME_COUNT 385
 #define FINAL_FPS FLC_FPS  /* animation.h — 5 vsyncs/frame, FILE.ASM:164-170 */
 
 /* F4-D7: HISCORE.ASM:52 `mov ecx,-1; call wait_click` → wait INFINITELY
  * until click/key. No auto-advance — must mirror ASM semantics exactly. */
 
-/* Modal phase inside FinalAssets. */
-enum {
-    FINAL_PHASE_ANIM  = 0,
-    FINAL_PHASE_MODAL = 1,
-};
 
 /* Font shared with overlays — lazily initialised from assets. */
 static BitmapFont s_final_font;
@@ -50,7 +46,7 @@ void final_assets_load(FinalAssets *assets) {
     if (!assets) return;
     if (assets->loaded) return;
 
-    /* Load victory animation — FLC capped at 384 frames per ASM. */
+    /* Load victory animation — 385 frames per FILE.ASM:156-176. */
     assets->final_anim = animation_load(ASSETS_BASE "final", FINAL_FRAME_COUNT, FINAL_FPS);
     if (!assets->final_anim.frames) return;
 
@@ -81,22 +77,47 @@ static void enter_modal(FinalAssets *assets) {
     assets->modal_timer = 0;
 }
 
-/* Done showing the modal — hand off to the appropriate state.
- *
- * HISCORE.ASM:28-29 keeps the duel path separate: duel plays the FLC and
- * the final_dual "winner is player N" text, but then returns to the menu
- * without a hiscore entry (duel scores must not contaminate leaderboards).
- * Solo/coop hits the hiscore entry screen (HISCORE.ASM:196-210). */
-static void leave_modal(ScreenState *state, FinalAssets *assets) {
+/* Leave the victory screen and rewind it for the next time. */
+static void final_rewind(FinalAssets *assets) {
     if (assets->loaded) {
         animation_reset(&assets->final_anim);
     }
     assets->phase       = FINAL_PHASE_ANIM;
     assets->modal_timer = 0;
-    state->game_mode = state->dual_flag ? STATE_MENU : STATE_HISCORE;
 }
 
-void final_update(ScreenState *state, FinalAssets *assets, const FrameInput *input) {
+/* HISCORE.ASM:75-81  @@exit_credit: call _display_score — the same table,
+ * name entry and save as after a game over (HISCORE.ASM:178-212). Then
+ * Display_score_from_final returns, next_level returns (MAIN.ASM:928-929)
+ * and the game goes back to intro → get_menu: the menu, not a new game. */
+static void leave_modal(ScreenState *state, FinalAssets *assets,
+                        HiscoreScreenState *hs, Hiscores *scores,
+                        int score, int level) {
+    final_rewind(assets);
+    int mode = (state->nbs_player > 1) ? 1 : 0;
+    if (hs && scores) {
+        hiscore_screen_open_after_game(state, hs, scores, mode, score, level, 0);
+    } else {
+        state->hiscore_mode      = mode;
+        state->hiscore_from_game = 0;
+        state->game_mode         = STATE_HISCORE;
+    }
+}
+
+/* The FLC is over (or could not be loaded). */
+static void flc_done(ScreenState *state, FinalAssets *assets) {
+    if (state->dual_flag) {
+        /* HISCORE.ASM:28-29  cmp dual_flag,On / je @@exit — no text, no
+         * click wait, no table. */
+        final_rewind(assets);
+        state->game_mode = STATE_MENU;
+        return;
+    }
+    enter_modal(assets);
+}
+
+void final_update(ScreenState *state, FinalAssets *assets, const FrameInput *input,
+                  HiscoreScreenState *hs, Hiscores *scores, int score, int level) {
     if (!state || !assets) return;
 
     /* Modal phase: wait INFINITELY until click/key (HISCORE.ASM:52
@@ -105,25 +126,24 @@ void final_update(ScreenState *state, FinalAssets *assets, const FrameInput *inp
         int skip = (GetKeyPressed() != 0) || input->click_pressed;
         assets->modal_timer++;
         if (skip) {
-            leave_modal(state, assets);
+            leave_modal(state, assets, hs, scores, score, level);
         }
         return;
     }
 
-    /* Anim phase — skip on any key/click. FILE.ASM:152-154. */
-    if (GetKeyPressed() != 0 || input->click_pressed) {
-        enter_modal(assets);
-        return;
-    }
+    /* Anim phase. FILE.ASM:164-176 plays the 385 frames without reading any
+     * input; the only wait (FILE.ASM:150-154) is for the button that ended
+     * the level to be RELEASED before the first frame. */
+    (void)GetKeyPressed();   /* drop keys typed during the FLC */
 
     if (assets->loaded) {
         animation_update(&assets->final_anim);
         if (animation_is_finished(&assets->final_anim)) {
-            enter_modal(assets);
+            flc_done(state, assets);
         }
     } else {
-        /* Asset missing — fall through to the menu so we don't wedge. */
-        state->game_mode = STATE_MENU;
+        /* Asset missing: go on as if it had played. */
+        flc_done(state, assets);
     }
 }
 
@@ -209,7 +229,7 @@ static int final_lang_slot(void) {
 
 static void draw_solo_modal(ScreenState *state) {
     (void)state;
-    /* No ClearBackground — the FLC's last frame stays underneath. */
+    /* Drawn on black — see final_draw. */
     if (!s_final_font_ready) return;
     const char *const *LINES = FINAL_TEXT[final_lang_slot()];
     for (int i = 0; i < 13; i++) {
@@ -256,11 +276,17 @@ static void draw_dual_modal(Game *game) {
 void final_draw(FinalAssets *assets) {
     if (!assets) return;
     if (!assets->loaded) return;
-    /* Also draw during the modal phase: HISCORE.ASM:36-44 restores the
-     * palette and calls init_palette but never clears the frame buffer, and
-     * Print_final runs with `transparence = On` (FONTE.ASM:177) — the text
-     * lands on top of the FLC's last frame, not on black. */
-    animation_draw(&assets->final_anim, 0, 0);
+    /* Only during the FLC. load_final_anim zeroes video_buffer before it
+     * (FILE.ASM:141-148) and the FLC writes straight to the screen surface
+     * (FLI32.ASM:341-346), so when Print_final prints into video_buffer and
+     * flips it whole (FONTE.ASM:171-184) the text stands on BLACK. */
+    if (assets->phase != FINAL_PHASE_ANIM) return;
+    /* FLI32.ASM:843-856  Fli_Decal_X/Y = (screen - flc size) / 2: the 450x180
+     * Blaster.flc sits at (95,150), centred in the 640x480 screen. */
+    Animation *a = &assets->final_anim;
+    if (!a->frames || a->current_frame >= a->frame_count) return;
+    Texture2D t = a->frames[a->current_frame];
+    animation_draw(a, (SCREEN_W - t.width) / 2, (SCREEN_H - t.height) / 2);
 }
 
 void final_draw_modal(FinalAssets *assets, ScreenState *state, Game *game) {

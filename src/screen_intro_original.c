@@ -7,9 +7,14 @@
  * the Credits menu (MAIN.ASM:146-190 @@credit, implemented in
  * screen_credits.c) and do NOT play at startup.
  *
- * The optional TakoHi publisher slide is appended under -DTAKOHI_BRANDING.
- * It has no ASM counterpart — it's our own porter credit, gated so
- * vanilla builds match 1999 exactly.
+ * A key or a click ends the wait of the picture on screen only:
+ * MAIN.ASM:53-57 calls display_intro_2 then display_intro without testing
+ * the carry that wait_click returns, so the second picture always shows.
+ *
+ * The optional TakoHi publisher slide is appended under -DTAKOHI_BRANDING
+ * (ON by default since the first release; README, GPL §5 notice).
+ * It has no ASM counterpart — it's our own porter credit, and
+ * -DTAKOHI_BRANDING=OFF gives the 1999 sequence.
  *
  * David feedback (2026-04-21): the previous implementation looped the
  * FLC frames + all six credits at startup; the FLC logo and the extra
@@ -52,6 +57,7 @@ void intro_original_reset(IntroOriginalAssets *a) {
     if (!a) return;
     a->phase = 0;
     a->timer = 0;
+    a->skip  = 0;
     a->alpha = 0.0f;
 }
 
@@ -60,28 +66,36 @@ static void goto_menu(ScreenState *state) {
     state->game_mode    = STATE_MENU;
 }
 
-/* Advance the fade-in/hold/fade-out timer for the current slide.
- * Returns 1 when the slide is finished, 0 while it is playing (with
- * `*out_alpha` set for the draw pass). */
-static int update_fade_slide(int timer, float *out_alpha) {
-    int fade  = INTRO_ORIG_CREDIT_FADE;
-    int hold  = INTRO_ORIG_CREDIT_HOLD;
-    int total = fade + hold + fade;
-
-    if (timer < fade) {
-        *out_alpha = (float)timer / (float)fade;
+/* Advance the fade-in / wait / fade-out timer of the current slide. A key or
+ * click seen before the end of the wait cuts the wait short (wait_click);
+ * the fades themselves read no input. Returns 1 when the slide is over. */
+static int update_fade_slide(IntroOriginalAssets *a, int fade_in, int hold,
+                             int fade_out) {
+    if (a->skip && a->timer >= fade_in && a->timer < fade_in + hold) {
+        a->timer = fade_in + hold;
+    }
+    int t = a->timer;
+    if (t < fade_in) {
+        a->alpha = (float)t / (float)fade_in;
         return 0;
     }
-    if (timer < fade + hold) {
-        *out_alpha = 1.0f;
+    if (t < fade_in + hold) {
+        a->alpha = 1.0f;
         return 0;
     }
-    if (timer < total) {
-        *out_alpha = 1.0f - (float)(timer - fade - hold) / (float)fade;
+    if (t < fade_in + hold + fade_out) {
+        a->alpha = 1.0f - (float)(t - fade_in - hold) / (float)fade_out;
         return 0;
     }
-    *out_alpha = 0.0f;
+    a->alpha = 0.0f;
     return 1;
+}
+
+static void next_phase(IntroOriginalAssets *a) {
+    a->phase++;
+    a->timer = 0;
+    a->skip  = 0;
+    a->alpha = 0.0f;
 }
 
 void intro_original_update(ScreenState *state, IntroOriginalAssets *a,
@@ -90,52 +104,36 @@ void intro_original_update(ScreenState *state, IntroOriginalAssets *a,
 
     a->timer++;
 
-    /* Skip the whole intro on any input after a short grace period. */
-    if (a->timer > 10) {
-        int skip = (GetKeyPressed() != 0) || input->click_pressed ||
-                   gamepad_confirm() || gamepad_start() || gamepad_back();
-        if (skip) { intro_original_reset(a); goto_menu(state); return; }
-    }
+    /* wait_click ends on a click or any key (MOUSE.ASM:368-387); each
+     * picture starts with wait_keyboard_release, so a press only counts for
+     * the picture it was made on. */
+    if ((GetKeyPressed() != 0) || input->click_pressed ||
+        gamepad_confirm() || gamepad_start() || gamepad_back())
+        a->skip = 1;
 
     /* Phase 0 — Media Pocket publisher splash (MAIN.ASM:54 File_Editor). */
     if (a->phase == 0) {
-        if (a->media_splash.id == 0) {
-            /* No asset → skip straight to credit_b */
-            a->phase = 1;
-            a->timer = 0;
-            return;
-        }
-        if (update_fade_slide(a->timer, &a->alpha)) {
-            a->phase = 1;
-            a->timer = 0;
-            a->alpha = 0.0f;
-        }
+        if (a->media_splash.id == 0 ||
+            update_fade_slide(a, INTRO_ORIG_MEDIA_IN, INTRO_ORIG_MEDIA_HOLD,
+                              INTRO_ORIG_FADE))
+            next_phase(a);
         return;
     }
 
     /* Phase 1 — first credit letter (MAIN.ASM:56 File_Credit_B). */
     if (a->phase == 1) {
-        if (a->credit_b.id == 0) {
-            a->phase = 2;
-            a->timer = 0;
-            return;
-        }
-        if (update_fade_slide(a->timer, &a->alpha)) {
-            a->phase = 2;
-            a->timer = 0;
-            a->alpha = 0.0f;
-        }
+        if (a->credit_b.id == 0 ||
+            update_fade_slide(a, INTRO_ORIG_CREDIT_B_IN, INTRO_ORIG_CREDIT_B_HOLD,
+                              INTRO_ORIG_FADE))
+            next_phase(a);
         return;
     }
 
     /* Phase 2 — TakoHi logo + URL (compile-time opt, porter credit). */
     if (a->phase == 2) {
-        if (a->takohi_logo.id == 0) {
-            a->phase = 3;
-            goto_menu(state);
-            return;
-        }
-        if (update_fade_slide(a->timer, &a->alpha)) {
+        if (a->takohi_logo.id == 0 ||
+            update_fade_slide(a, INTRO_ORIG_TAKOHI_FADE, INTRO_ORIG_TAKOHI_HOLD,
+                              INTRO_ORIG_TAKOHI_FADE)) {
             a->phase = 3;
             goto_menu(state);
         }

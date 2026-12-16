@@ -90,7 +90,6 @@ add_library(brickblaster SHARED
     ${SRC}/music_manager.c
     ${SRC}/screen_manager.c
     ${SRC}/screen_menu.c
-    ${SRC}/screen_intro.c
     ${SRC}/screen_intro_original.c
     ${SRC}/screen_hiscore.c
     ${SRC}/screen_credits.c

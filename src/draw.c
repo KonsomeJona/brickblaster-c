@@ -962,7 +962,7 @@ void draw_frame_to_canvas(DrawContext *dc, const Game *g) {
      * DRAW.ASM:Draw_sprites iterates Begin_Sprites..End_Sprites.
      * Bricks are drawn from the background pass in the ASM; here we draw them
      * as sprites above the background for correctness. */
-    draw_bricks(dc, g);
+    if (!dc->hide_bricks) draw_bricks(dc, g);
 
     /* Step 3: Falling powerups (options)
      * DRAW.ASM:Draw_sprites sprite_mode=option */

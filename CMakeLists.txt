@@ -67,7 +67,6 @@ add_executable(brickblaster
     src/music_manager.c
     src/screen_manager.c
     src/screen_menu.c
-    src/screen_intro.c
     src/screen_intro_original.c
     src/screen_hiscore.c
     src/screen_credits.c
@@ -163,6 +162,8 @@ if(BUILD_TESTS)
         src/monster.c src/paddle.c src/level.c src/asm_random.c src/demo.c
         src/audio.c src/hiscore.c src/settings.c src/font.c src/i18n.c
         src/paths.c
+        src/screen_final.c src/screen_hiscore.c src/screen_manager.c
+        src/animation.c src/music_manager.c
     )
     target_include_directories(bb_tests PRIVATE src)
     target_link_libraries(bb_tests raylib)

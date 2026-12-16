@@ -53,6 +53,44 @@ static int name_char_to_value(char c) {
     return NAME_SPACE_IDX;
 }
 
+/* HISCORE.ASM:312-323  Get_name: a byte in [20h,80h) is folded with
+ * `or al,20h` and stored with stosb, which moves edi PAST it. `cmp B [edi],' '
+ * / jb @@again` refuses the key once edi has left the 15 name bytes (the
+ * score_end byte after them is below ' '). name_entry_pos is edi: 0..15. */
+void hiscore_name_type_char(HiscoreScreenState *hs, int key) {
+    if (!hs) return;
+    if (key < 0x20 || key >= 0x80) return;
+    if (hs->name_entry_pos < 0 || hs->name_entry_pos >= HISCORE_NAME_LEN) return;
+    hs->letter_values[hs->name_entry_pos] = name_char_to_value((char)key);
+    hs->name_entry_pos++;
+}
+
+/* HISCORE.ASM:325-331  @@del: cmp edi,name_adrs_min / je @@again /
+ * dec edi / mov B [edi],' ' — step back, then blank the letter there. */
+void hiscore_name_backspace(HiscoreScreenState *hs) {
+    if (!hs) return;
+    if (hs->name_entry_pos <= 0) return;
+    if (hs->name_entry_pos > HISCORE_NAME_LEN) hs->name_entry_pos = HISCORE_NAME_LEN;
+    hs->name_entry_pos--;
+    hs->letter_values[hs->name_entry_pos] = NAME_SPACE_IDX;
+}
+
+/* Slot the letter wheel acts on. After the 15th typed letter the cursor sits
+ * past the end (as edi does); the wheel then works on the last slot. */
+static int ne_slot(const HiscoreScreenState *hs) {
+    int p = hs->name_entry_pos;
+    if (p < 0) p = 0;
+    if (p > HISCORE_NAME_LEN - 1) p = HISCORE_NAME_LEN - 1;
+    return p;
+}
+
+char hiscore_name_char_at(const HiscoreScreenState *hs, int slot) {
+    if (!hs || slot < 0 || slot >= HISCORE_NAME_LEN) return ' ';
+    int lv = hs->letter_values[slot];
+    if (lv < 0 || lv >= NAME_CHARSET_SIZE) lv = NAME_SPACE_IDX;
+    return s_name_charset[lv];
+}
+
 static BitmapFont s_font;
 static int s_font_ready = 0;
 
@@ -147,6 +185,31 @@ void hiscore_screen_unload(HiscoreScreenState *hs) {
 }
 
 
+/* HISCORE.ASM:178-212  _Display_score after a game: Load_Score,
+ * detect_new_score, print_score, get_name. The table is always shown; only the
+ * name entry depends on the score qualifying (detect_new_score leaves
+ * name_adrs = Off otherwise, HISCORE.ASM:235-237, and Get_name falls through
+ * to its click wait, HISCORE.ASM:281-282, 341-344). Get_name saves the file
+ * on Enter or ESC (HISCORE.ASM:333-338). */
+void hiscore_screen_open_after_game(ScreenState *state, HiscoreScreenState *hs,
+                                    Hiscores *scores, int mode, int score,
+                                    int level, int new_game_after) {
+    if (!state || !hs || !scores) return;
+    if (hiscore_qualifies(scores, mode, score)) {
+        int rank = hiscore_insert(scores, mode, "???????????????", score, level);
+        hs->entry_rank = (rank >= 0) ? rank : 0;
+        hs->name_entry_active = 1;
+        hs->name_entry_pos = 0;
+        /* HISCORE.ASM:291-294 — blank all 15 slots before input. */
+        hiscore_blank_name_entry(hs);
+    } else {
+        hs->name_entry_active = 0;   /* table only */
+    }
+    state->hiscore_mode      = mode;
+    state->hiscore_from_game = new_game_after;
+    state->game_mode         = STATE_HISCORE;
+}
+
 /* Leave the hiscore table. MAIN.ASM:1092-1093 `cmp game_mode,NEW_PLAY / je
  * @@play_again` then @@play_again (MAIN.ASM:1194-1211) sets READY_TO_PLAY and
  * jumps to start_new_game (MAIN.ASM:995-1028), which resets current_level,
@@ -157,8 +220,9 @@ static void hiscore_leave(ScreenState *state) {
         state->hiscore_from_game = 0;
         state->game_mode         = STATE_READY_TO_PLAY;
     } else {
+        /* @@hiscore_1/2 → jmp intro → get_menu: main menu (MAIN.ASM:262). */
         state->game_mode    = STATE_MENU;
-        state->current_menu = 6;
+        state->current_menu = 1;
     }
 }
 
@@ -180,15 +244,18 @@ void hiscore_screen_update(ScreenState *state, HiscoreScreenState *hs, Hiscores 
     }
 
     /* Name entry mode — HISCORE.ASM:296-331.
-     * Cycle through 37 values: 0..25=A..Z, 26=space, 27..36=0..9 (P1-ASM-19). */
-    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W) || gamepad_up_pressed())
-        hs->letter_values[hs->name_entry_pos] = (hs->letter_values[hs->name_entry_pos] + 1) % NAME_CHARSET_SIZE;
-    if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S) || gamepad_down_pressed())
-        hs->letter_values[hs->name_entry_pos] = (hs->letter_values[hs->name_entry_pos] + NAME_CHARSET_SIZE - 1) % NAME_CHARSET_SIZE;
-    if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D) || gamepad_right_pressed()) {
+     * The letter wheel (arrows / gamepad / touch) is a port addition for
+     * players without a keyboard; Get_name only reads typed characters.
+     * No W/A/S/D aliases here: those are letters, and a typed 'd' used to
+     * move the cursor AND write the letter. */
+    if (IsKeyPressed(KEY_UP) || gamepad_up_pressed())
+        hs->letter_values[ne_slot(hs)] = (hs->letter_values[ne_slot(hs)] + 1) % NAME_CHARSET_SIZE;
+    if (IsKeyPressed(KEY_DOWN) || gamepad_down_pressed())
+        hs->letter_values[ne_slot(hs)] = (hs->letter_values[ne_slot(hs)] + NAME_CHARSET_SIZE - 1) % NAME_CHARSET_SIZE;
+    if (IsKeyPressed(KEY_RIGHT) || gamepad_right_pressed()) {
         if (hs->name_entry_pos < INPUT_NAME_LEN - 1) hs->name_entry_pos++;
     }
-    if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A) || gamepad_left_pressed()) {
+    if (IsKeyPressed(KEY_LEFT) || gamepad_left_pressed()) {
         if (hs->name_entry_pos > 0) hs->name_entry_pos--;
     }
 
@@ -197,24 +264,12 @@ void hiscore_screen_update(ScreenState *state, HiscoreScreenState *hs, Hiscores 
      * digits 0-9 → extended letter_values 27..36 (P1-ASM-19, ASM accepts
      * any `al >= 0x20`). */
     int key = GetCharPressed();
-    if (key >= 32 && key <= 122 && hs->name_entry_pos < INPUT_NAME_LEN) {
-        int wrote = 1;
-        if (key >= 32 && key < 128)
-            hs->letter_values[hs->name_entry_pos] = name_char_to_value((char)key);
-        else                              wrote = 0;
-        if (wrote && hs->name_entry_pos < INPUT_NAME_LEN - 1) hs->name_entry_pos++;
-    }
+    if (key) hiscore_name_type_char(hs, key);
 
-    /* P1-ASM-20 BACKSPACE: HISCORE.ASM:310-311, 325-331 — ah=14 overwrites
-     * the current slot with a space and steps back one position. We mirror
-     * that: space the current slot (letter value 26) and decrement the
-     * cursor if not already at the start. */
-    if (IsKeyPressed(KEY_BACKSPACE)) {
-        hs->letter_values[hs->name_entry_pos] = NAME_SPACE_IDX;
-        if (hs->name_entry_pos > 0) hs->name_entry_pos--;
-    }
+    if (IsKeyPressed(KEY_BACKSPACE)) hiscore_name_backspace(hs);
 
-    /* HISCORE.ASM:Get_name confirms on al=13 (ENTER) or ah=1 (ESC). */
+    /* HISCORE.ASM:306-309  Get_name stops on al=13 (ENTER) or ah=1 (ESC);
+     * both go to @@stop, which SAVES (HISCORE.ASM:333-338). */
     int do_confirm = IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER)
                   || IsKeyPressed(KEY_ESCAPE) || gamepad_confirm();
 
@@ -244,12 +299,12 @@ void hiscore_screen_update(ScreenState *state, HiscoreScreenState *hs, Hiscores 
                     if (hs->name_entry_pos < INPUT_NAME_LEN - 1) hs->name_entry_pos++;
                     break;
                 case NE_BTN_PREV_LETTER:
-                    hs->letter_values[hs->name_entry_pos] =
-                        (hs->letter_values[hs->name_entry_pos] + NAME_CHARSET_SIZE - 1) % NAME_CHARSET_SIZE;
+                    hs->letter_values[ne_slot(hs)] =
+                        (hs->letter_values[ne_slot(hs)] + NAME_CHARSET_SIZE - 1) % NAME_CHARSET_SIZE;
                     break;
                 case NE_BTN_NEXT_LETTER:
-                    hs->letter_values[hs->name_entry_pos] =
-                        (hs->letter_values[hs->name_entry_pos] + 1) % NAME_CHARSET_SIZE;
+                    hs->letter_values[ne_slot(hs)] =
+                        (hs->letter_values[ne_slot(hs)] + 1) % NAME_CHARSET_SIZE;
                     break;
                 case NE_BTN_OK:
                     do_confirm = 1;
@@ -262,9 +317,9 @@ void hiscore_screen_update(ScreenState *state, HiscoreScreenState *hs, Hiscores 
 #if defined(PLATFORM_ANDROID)
 #if defined(BRICKBLASTER_MOBILE)
     if (mobile_left_pressed())
-        hs->letter_values[hs->name_entry_pos] = (hs->letter_values[hs->name_entry_pos] + NAME_CHARSET_SIZE - 1) % NAME_CHARSET_SIZE;
+        hs->letter_values[ne_slot(hs)] = (hs->letter_values[ne_slot(hs)] + NAME_CHARSET_SIZE - 1) % NAME_CHARSET_SIZE;
     if (mobile_right_pressed())
-        hs->letter_values[hs->name_entry_pos] = (hs->letter_values[hs->name_entry_pos] + 1) % NAME_CHARSET_SIZE;
+        hs->letter_values[ne_slot(hs)] = (hs->letter_values[ne_slot(hs)] + 1) % NAME_CHARSET_SIZE;
     if (mobile_fire_pressed()) {
         if (hs->name_entry_pos < INPUT_NAME_LEN - 1) hs->name_entry_pos++;
         else do_confirm = 1;
@@ -273,9 +328,9 @@ void hiscore_screen_update(ScreenState *state, HiscoreScreenState *hs, Hiscores 
     {
         float rotary = wear_consume_rotary_delta();
         if (rotary > 0.3f)
-            hs->letter_values[hs->name_entry_pos] = (hs->letter_values[hs->name_entry_pos] + 1) % NAME_CHARSET_SIZE;
+            hs->letter_values[ne_slot(hs)] = (hs->letter_values[ne_slot(hs)] + 1) % NAME_CHARSET_SIZE;
         else if (rotary < -0.3f)
-            hs->letter_values[hs->name_entry_pos] = (hs->letter_values[hs->name_entry_pos] + NAME_CHARSET_SIZE - 1) % NAME_CHARSET_SIZE;
+            hs->letter_values[ne_slot(hs)] = (hs->letter_values[ne_slot(hs)] + NAME_CHARSET_SIZE - 1) % NAME_CHARSET_SIZE;
     }
     if (input->click_pressed || wear_consume_crown_press()) {
         if (hs->name_entry_pos < INPUT_NAME_LEN - 1) hs->name_entry_pos++;
@@ -351,7 +406,7 @@ void hiscore_screen_draw(HiscoreScreenState *hs, Hiscores *scores, int mode) {
      * y=30 just under the title — the old y=440 position overlapped row
      * 14 (which ends at ~466 with 26-px row height and 22-px FONTE). */
     if (hs->name_entry_active) {
-        draw_str(50, 30, "type name  -  enter to confirm  -  esc to cancel",
+        draw_str(50, 30, "type name  -  enter or esc to save",
                  (Color){200, 200, 200, 255});
     } else {
         draw_str(200, 30, "press any key to continue",
@@ -412,6 +467,10 @@ void hiscore_screen_draw(HiscoreScreenState *hs, Hiscores *scores, int mode) {
                     draw_str(lx, y, letter, WHITE);
                 }
             }
+            /* Cursor after the 15th letter (Print_Cursor draws at edi). */
+            if (hs->name_entry_pos >= INPUT_NAME_LEN && (hs->cursor_blink / 10) % 2 == 0)
+                DrawRectangle(COL_NAME + INPUT_NAME_LEN * LETTER_W - 1, y - 1,
+                              LETTER_W, FONT_CHAR_H, WHITE);
         } else {
             char name[INPUT_NAME_LEN + 1];
             memcpy(name, e->name, INPUT_NAME_LEN);

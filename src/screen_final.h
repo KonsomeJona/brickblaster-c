@@ -1,8 +1,8 @@
 #pragma once
 /* screen_final.h — Victory animation (Blaster.flc) + post-anim text modal.
  *
- * FILE.ASM:118-183   — 384-frame FLC (P1-ASM-27 cap 417-33).
- * HISCORE.ASM:5-83   — Display_score_from_final: FLC → modal → hiscore.
+ * FILE.ASM:118-183   — 385-frame FLC (First_Frame_Fli + 417-33 Next_Frame_Fli).
+ * HISCORE.ASM:5-83   — Display_score_from_final: FLC → final_text → table.
  */
 
 #include "screen_manager.h"
@@ -10,15 +10,23 @@
 #include "input_frame.h"
 #include "assets.h"
 #include "game.h"
+#include "hiscore.h"
+#include "screen_hiscore.h"
+
+/* FinalAssets.phase */
+enum {
+    FINAL_PHASE_ANIM  = 0,
+    FINAL_PHASE_MODAL = 1,
+};
 
 typedef struct {
-    Animation final_anim;   /* Blaster.flc — 384 frames. */
+    Animation final_anim;   /* Blaster.flc — 385 frames. */
     int       phase;        /* 0 = anim playing, 1 = modal text panel */
     int       modal_timer;  /* frames since modal began (HISCORE.ASM:46). */
     int       loaded;
 } FinalAssets;
 
-/* Load victory animation (384 PNG frames). */
+/* Load victory animation (385 PNG frames). */
 void final_assets_load(FinalAssets *assets);
 
 /* Unload victory animation. */
@@ -28,7 +36,8 @@ void final_assets_unload(FinalAssets *assets);
 void final_bind_font(Assets *game_assets);
 
 /* Advance the FLC / modal state machine. */
-void final_update(ScreenState *state, FinalAssets *assets, const FrameInput *input);
+void final_update(ScreenState *state, FinalAssets *assets, const FrameInput *input,
+                  HiscoreScreenState *hs, Hiscores *scores, int score, int level);
 
 /* Draw the animation layer. */
 void final_draw(FinalAssets *assets);

@@ -1,5 +1,16 @@
 /* screen_editor.c — Level editor port (EDITOR.ASM).
  *
+ * NOT REACHABLE, on purpose (audit E22 / A20, 2026-12-16). The 1999 editor
+ * opens with key `e` during play when Blaster.cfg sets Editor_Flag = 1
+ * (MAIN.ASM:1108-1111): it edits on the real game screen with the real
+ * brick sprites and panel_editor, F1-F4/F9 for the type, F5-F8 for the
+ * colour, F10 swap, F11 reload, F12 writes Blaster.lv<world> itself
+ * (EDITOR.ASM:150-266, FILE.ASM:1217-1229). This screen is a different
+ * program (other keys, coloured rectangles, data/custom_*.lv* files), so
+ * wiring it to Editor_Flag would not give the 1999 editor back. The
+ * maintained level editor is the separate program under editor/.
+ * Nothing sets game_mode = STATE_EDIT.
+ *
  * Grid 13×30, brick encoding = [CC|TTT|HHHHH] (Blaster.inc:390-406).
  * Saves to data/custom_<world>.lv<diff> so original levels are preserved.
  *
@@ -103,11 +114,24 @@ static void editor_save(EditorState *ed) {
     if (!DirectoryExists("data")) {
         PORTABLE_MKDIR("data");
     }
-    /* Ensure file is exactly 31200 bytes. Load existing or create zeroed. */
-    unsigned char *buf = (unsigned char *)calloc(1, 31200);
+    /* Ensure file is exactly 31200 bytes. Load existing or start from an
+     * EMPTY world: unused level blocks are 0xFF, and search_level_number
+     * (MAIN.ASM:5025-5041) stops at the first one — a zero-filled file would
+     * count 80 levels. A short or unreadable file is not spliced into. */
+    unsigned char *buf = (unsigned char *)malloc(31200);
     if (!buf) return;
+    memset(buf, 0xFF, 31200);
     FILE *f = fopen(path, "rb");
-    if (f) { fread(buf, 1, 31200, f); fclose(f); }
+    if (f) {
+        size_t got = fread(buf, 1, 31200, f);
+        fclose(f);
+        if (got != 31200) {
+            snprintf(ed->message, sizeof(ed->message), "not saved: file is not 31200 bytes");
+            ed->message_timer = 120;
+            free(buf);
+            return;
+        }
+    }
     /* Splice our level in at offset (level_num-1)*390 */
     long off = (long)(ed->level_num - 1) * BRICK_COUNT;
     memcpy(buf + off, ed->level.bricks, BRICK_COUNT);
@@ -151,9 +175,12 @@ static unsigned char pack_brick(int color, int type, int hp) {
                                                              (normale + hp=4), P1-ASM-25 */
         case 5: type_bits = 0x18; break;  /* TELEPORTEUSE     EDITOR.ASM:261-262 */
     }
+    /* The hit count shares bits 3-4 with the type field (Blaster.inc:390-403:
+     * resistance 00011111b, type 00111000b): above 7 it would change the
+     * brick's type. EDITOR.ASM itself never goes above 4 (normale+100b). */
     if (hp_override < 1) hp_override = 1;
-    if (hp_override > 31) hp_override = 31;
-    return (unsigned char)(((color & 3) << 6) | type_bits | (hp_override & 0x1F));
+    if (hp_override > 7) hp_override = 7;
+    return (unsigned char)(((color & 3) << 6) | type_bits | (hp_override & 0x07));
 }
 
 static Vector2 screen_to_canvas(float sx, float sy) {
@@ -168,7 +195,7 @@ void editor_update(ScreenState *state, EditorState *ed, const FrameInput *input)
 
     if (IsKeyPressed(KEY_ESCAPE) || gamepad_back()) {
         state->game_mode = STATE_MENU;
-        state->current_menu = 6;
+        state->current_menu = 1;
         return;
     }
 
@@ -198,7 +225,7 @@ void editor_update(ScreenState *state, EditorState *ed, const FrameInput *input)
     }
 
     /* HP */
-    if (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD))      if (ed->sel_hp < 31) ed->sel_hp++;
+    if (IsKeyPressed(KEY_EQUAL) || IsKeyPressed(KEY_KP_ADD))      if (ed->sel_hp < 7) ed->sel_hp++;
     if (IsKeyPressed(KEY_MINUS) || IsKeyPressed(KEY_KP_SUBTRACT)) if (ed->sel_hp > 1)  ed->sel_hp--;
 
     /* Level nav */

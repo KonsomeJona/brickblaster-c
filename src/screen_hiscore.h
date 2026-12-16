@@ -30,6 +30,21 @@ void hiscore_screen_load(HiscoreScreenState *hs, Assets *game_assets);
 void hiscore_blank_name_entry(HiscoreScreenState *hs);
 
 
+/* Name entry, HISCORE.ASM:296-331 Get_name: one typed character, and the
+ * Backspace key. */
+void hiscore_name_type_char(HiscoreScreenState *hs, int key);
+void hiscore_name_backspace(HiscoreScreenState *hs);
+/* Character currently held by name slot 0..14. */
+char hiscore_name_char_at(const HiscoreScreenState *hs, int slot);
+
+/* Open the table at the end of a game (game over or victory). Inserts the
+ * score and starts the name entry when it qualifies. new_game_after = 1:
+ * leaving the table starts a new game (game over, MAIN.ASM:4689); 0: it
+ * returns to the menu (victory, MAIN.ASM:928-929). */
+void hiscore_screen_open_after_game(ScreenState *state, HiscoreScreenState *hs,
+                                    Hiscores *scores, int mode, int score,
+                                    int level, int new_game_after);
+
 /* Unload high score screen assets */
 void hiscore_screen_unload(HiscoreScreenState *hs);
 
