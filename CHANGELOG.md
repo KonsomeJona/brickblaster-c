@@ -13,7 +13,7 @@ inside the artefact rather than reading from it.
 
 ---
 
-## [0.3.0] — not tagged yet
+## [0.3.0] — 2026-12-16
 
 Two pieces of work in one release: the in-game editor and the Atoll world
 (written in September 2026, additions designed for the port), and the
@@ -685,7 +685,8 @@ tagged, and `0.1.7` never existed.
 ### Licence
 - GPL v3 — inherited from upstream david4599/BrickBlaster.
 
-[Unreleased]: https://github.com/KonsomeJona/brickblaster-c/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/KonsomeJona/brickblaster-c/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/KonsomeJona/brickblaster-c/compare/v0.2.3...v0.3.0
 [0.2.1]: https://github.com/KonsomeJona/brickblaster-c/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/KonsomeJona/brickblaster-c/compare/v0.1.5...v0.2.0
 [0.1.6]: https://github.com/KonsomeJona/brickblaster-c/compare/v0.1.5...v0.2.0
