@@ -55,7 +55,9 @@ typedef struct {
     int antistuck_1;    /* sprite_counter_1: 60-frame window counter         */
     int antistuck_2;    /* sprite_counter_2: repeated-position hit counter   */
     int prev_x, prev_y; /* saved position at start of 60-frame window       */
-    int telepod_timer;  /* DELAI_TELEPOD countdown; >0 = ball is mid-teleport */
+    int kill;           /* sprite_status == Kill: below the paddle line, still
+                         * moving and counted in play until it leaves
+                         * (MAIN.ASM:4543-4545, 4568-4583) */
     int owner;          /* 0 = P1, 1 = P2 — multiplayer ownership for scoring/lives */
     /* F1-C: per-ball auto-speedup counter.
      * MAIN.ASM:3388-3394 detect_inc_speed reads/decrements

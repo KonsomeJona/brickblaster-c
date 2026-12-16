@@ -21,6 +21,7 @@
 
 #include "constants.h"
 #include "audio.h"   /* AudioState — monster_destroy_all plays per-monster SFX */
+#include "brick.h"   /* Brick — monster_update sweeps the grid */
 
 /* Spawn delay constants (FILE.ASM:1130-1132) */
 #define MONSTER_DELAI_EASY   600
@@ -77,10 +78,11 @@ int monster_create(Monster *monsters, int *spawn_counter, Difficulty diff,
 int monster_add_now(Monster *monsters, int *spawn_counter, Difficulty diff,
                     const int delai_override[3]);
 
-/* Per-frame update for all monsters: move, animate.
- * Wall bouncing and brick collision are handled externally in game_update.
- * MAIN.ASM:3089  Refresh_Monster */
-void monster_update(Monster *monsters);
+/* Per-frame update for all monsters — MAIN.ASM:3089-3125 Refresh_Monster:
+ * predictive wall test, brick sweep (only when `playing`, MAIN.ASM:3101-3103),
+ * move_ball, the 32-frame ceiling counter, then the animation.
+ * `bricks` is the 390-cell grid (BRICK_COUNT); it is never damaged. */
+void monster_update(Monster *monsters, Brick *bricks, int playing);
 
 /* Transition a monster from alive to exploding.
  * MAIN.ASM:3049  Del_Monster */

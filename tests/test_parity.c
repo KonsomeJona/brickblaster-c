@@ -19,6 +19,7 @@
 #include "../src/monster.h"
 #include "../src/collision.h"
 #include "../src/settings.h"
+#include "../src/asm_random.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -82,6 +83,12 @@ static void put_powerup_on(Game *g, PowerupType t, Paddle *pad, int owner) {
     p->owner = owner;
     p->vy    = 0;
     g->powerup_count++;
+}
+
+/* A lost ball now leaves through the Kill state (C17): run frames until the
+ * life is charged, at most `max`. */
+static void run_until_not_playing(Game *g, const FrameInput *fi, int max) {
+    while (max-- > 0 && g->state == STATE_PLAYING) game_update(g, fi);
 }
 
 /* ------------------------------------------------------------------ */
@@ -193,7 +200,7 @@ static void t_life_lost_clears_the_board(void) {
     g.paddle.x    = PLAY_X2 - g.paddle.w - 4;
     g.balls[0].y  = 460;                 /* past the death line */
     g.balls[0].vy = 6;
-    game_update(&g, &fi);
+    run_until_not_playing(&g, &fi, 20);  /* Kill state until the floor (C17) */
 
     CHECK(g.monsters[0].active == 0);
     CHECK(g.proj_count == 0);
@@ -227,6 +234,12 @@ static void t_duel_ends_on_first_player_out(void) {
     FrameInput fi = idle_input();
 
     only_one_ball(&g, 0);                /* duel spawns one ball per paddle */
+    /* P2 keeps a ball in flight: P1's ball now spends a few frames in the
+     * Kill state (C17), and P2 must not be ball-less meanwhile. */
+    g.ball_count = 2;
+    g.balls[1].active = 1; g.balls[1].owner = 1; g.balls[1].is_magnetic = 0;
+    g.balls[1].x = PLAY_X1 + 200; g.balls[1].y = 300;
+    g.balls[1].vx = 0; g.balls[1].vy = -3;
     g.lives   = 0;
     g.lives_2 = 2;
     g.balls[0].owner = 0;
@@ -236,7 +249,7 @@ static void t_duel_ends_on_first_player_out(void) {
     g.paddle_2.x  = PLAY_X2 - g.paddle_2.w - 4;
     g.balls[0].y  = 460;
     g.balls[0].vy = 6;
-    game_update(&g, &fi);
+    run_until_not_playing(&g, &fi, 20);  /* Kill state until the floor (C17) */
 
     CHECK(g.lives < 0);
     CHECK(g.lives_2 >= 0);               /* a survivor exists: never a draw */
@@ -292,7 +305,7 @@ static void t_duel_counts_balls_per_player(void) {
     g.paddle_2.x = PLAY_X2 - g.paddle_2.w - 4;   /* nowhere near it: a real miss */
     int lives_1_before = g.lives, lives_2_before = g.lives_2;
 
-    game_update(&g, &fi);
+    run_until_not_playing(&g, &fi, 20);  /* Kill state until the floor (C17) */
 
     /* nbs_ball_in_play is counted per player in duel, so P2 pays immediately
      * instead of waiting for P1 to die too. */
@@ -320,6 +333,7 @@ static void t_bonus_life_steps_by_the_cfg_value(void) {
     g.score = 4995;
     put_powerup_on(&g, POWERUP_SHOOT, &g.paddle, 0);
     game_update(&g, &fi);
+    game_update(&g, &fi);   /* detect_new_life runs at the next frame start (C20) */
     CHECK(g.score >= 5000);
     CHECK(g.bonus_life_threshold == 10000);
 }
@@ -436,6 +450,334 @@ static void t_paths_init_outside_game_folder(void) {
 }
 #endif
 
+
+/* ------------------------------------------------------------------ */
+/* L2 audit (2026-12-16): rules C1-C20. Expected values are literals
+ * from the ASM, quoted next to each check. */
+
+static int cell(int row, int col) { return row * BRICK_COLS + col; }
+
+static void put_brick(Game *g, int row, int col, unsigned char raw, int hp);
+
+/* Empty the live grid but for one 5-hit brick in the top-right corner
+ * (row 0, col 12), out of every scenario's way, so the level never
+ * completes (detect_next_level). */
+static void clear_grid(Game *g) {
+    int i;
+    for (i = 0; i < BRICK_COUNT; i++) g->bricks[i].active = 0;
+    g->current_level.bricks[cell(0, 12)] = 0x25;
+    put_brick(g, 0, 12, 0x25, 5);
+}
+
+static void put_brick(Game *g, int row, int col, unsigned char raw, int hp) {
+    int idx = cell(row, col);
+    brick_init(&g->bricks[idx], idx, raw);
+    g->bricks[idx].active = 1;
+    if (hp > 0) { g->bricks[idx].hp = hp; g->bricks[idx].hp_initial = hp; }
+}
+
+/* One ball, isolated mid-field, nothing attached. */
+static void lone_ball(Game *g, int x, int y, int vx, int vy, int iron) {
+    only_one_ball(g, 0);
+    g->ball_count = 1;
+    g->balls[0].x = x; g->balls[0].y = y;
+    g->balls[0].vx = vx; g->balls[0].vy = vy;
+    g->balls[0].is_magnetic = 0;
+    g->balls[0].is_iron = iron;
+}
+
+static void add_shot(Game *g, int x, int y, int big) {
+    Projectile *p = &g->projectiles[g->proj_count++];
+    memset(p, 0, sizeof(*p));
+    p->x = x; p->y = y; p->vy = -4; p->active = 1; p->is_big = big;
+}
+
+static Monster *add_monster_at(Game *g, int x, int y, int vx, int vy) {
+    monster_add_now(g->monsters, &g->monster_spawn_counter, DIFFICULTY_EASY, NULL);
+    Monster *m = &g->monsters[0];
+    m->x = x; m->y = y; m->vx = vx; m->vy = vy;
+    return m;
+}
+
+static void t_c3_extra_ball_waits_speed_delai(void) {
+    begin("C3 extra ball: first speed-up after speed_delai=1500, not speed_level (MAIN.ASM:2797-2798)");
+    Game g;
+    game_init(&g, NULL, NULL, DIFFICULTY_EASY, 0);
+    game_load_level(&g, 10);              /* speed_level = 1500 - 9*17 = 1347 */
+    game_spawn_ball(&g);
+    g.state = STATE_PLAYING;
+    g.balls[0].is_magnetic = 0; g.balls[0].vx = 2; g.balls[0].vy = -3;
+    FrameInput fi = idle_input();
+    put_powerup_on(&g, POWERUP_BALL_3, &g.paddle, 0);   /* add_ball ecx=1 */
+    game_update(&g, &fi);                 /* pickup: ball created */
+    game_update(&g, &fi);                 /* first detect_inc_speed */
+    int i, seen = 0;
+    for (i = 1; i < g.ball_count; i++) {
+        if (!g.balls[i].active) continue;
+        seen++;
+        /* FILE.ASM:1133 speed_delai dd 1500, minus at most one decrement */
+        CHECK(g.balls[i].speed_counter == 1499 || g.balls[i].speed_counter == 1500);
+    }
+    CHECK(seen == 1);
+}
+
+static void t_c4_iron_ball_is_teleported(void) {
+    begin("C4 iron ball on a teleporter is teleported (MAIN.ASM:4052-4053, 4068-4074)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input();
+    clear_grid(&g);
+    put_brick(&g, 12, 5, 0x18, 0);        /* teleporteuse, cell x 272-303, y 192-207 */
+    lone_ball(&g, 300, 200, 0, -3, 1);
+    game_update(&g, &fi);
+    /* not teleported: straight on to (300, 197) */
+    CHECK(!(g.balls[0].x == 300 && g.balls[0].y == 197));
+}
+
+static void t_c5_iron_ball_arms_the_reflet(void) {
+    begin("C5 iron ball on an incassable arms the reflet (MAIN.ASM:4055-4061)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input();
+    clear_grid(&g);
+    put_brick(&g, 12, 5, 0x08, 0);        /* incassable */
+    lone_ball(&g, 300, 200, 0, -3, 1);
+    game_update(&g, &fi);
+    CHECK(g.bricks[cell(12, 5)].reflet_timer > 0);
+    CHECK(g.balls[0].vy == -3);           /* rebond Off: no bounce */
+}
+
+static void t_c6_no_freeze_after_teleport(void) {
+    begin("C6 a teleported ball moves on at once (DELAI_TELEPOD is the bricks' anim, MAIN.ASM:6154-6157)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input();
+    clear_grid(&g);
+    put_brick(&g, 12, 5, 0x18, 0);
+    lone_ball(&g, 300, 200, 0, -3, 0);
+    game_update(&g, &fi);
+    int x1 = g.balls[0].x, y1 = g.balls[0].y;
+    game_update(&g, &fi);
+    CHECK(g.balls[0].x != x1 || g.balls[0].y != y1);
+}
+
+static void t_c7_teleporter_does_not_eat_other_bricks(void) {
+    begin("C7 a brick destroyed in the teleporter's sweep still scores (MAIN.ASM:4024-4032)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input();
+    clear_grid(&g);
+    /* ball x 300..309 straddles columns 5 and 6; moving up, corner 1
+     * (top-left) meets the teleporter (row 12 col 5) at the first point,
+     * corner 2 (bottom-right, y 209 → 203) the normal brick (row 12 col 6)
+     * one point later: the teleporter is the sweep's first hit. */
+    put_brick(&g, 12, 5, 0x18, 0);        /* teleporteuse */
+    put_brick(&g, 12, 6, 0x21, 1);        /* normale, 1 hit */
+    lone_ball(&g, 300, 200, 0, -6, 0);
+    int score0 = g.score;
+    game_update(&g, &fi);
+    CHECK(g.bricks[cell(12, 6)].active == 0);
+    CHECK(g.score == score0 + 10);        /* inc_score ecx=1, easy: 10 (FONTE.ASM:76-104) */
+}
+
+static void t_c9_mini_shot_uses_its_corners(void) {
+    begin("C9 mini shot 3x13 hits with its top-left corner (MAIN.ASM:1973-1974, 3831-3888)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input();
+    clear_grid(&g);
+    lone_ball(&g, 140, 300, 0, -3, 0);
+    /* x = 271: top-left in column 4 (240-271), x+3 = 274 in column 5. */
+    put_brick(&g, 12, 4, 0x21, 1);
+    add_shot(&g, 271, 212, 0);
+    int k;
+    for (k = 0; k < 3; k++) game_update(&g, &fi);
+    CHECK(g.bricks[cell(12, 4)].active == 0);
+}
+
+static void t_c10_shot_arms_the_reflet(void) {
+    begin("C10 a shot on an incassable arms the reflet (MAIN.ASM:4055-4061)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input();
+    clear_grid(&g);
+    lone_ball(&g, 140, 300, 0, -3, 0);
+    put_brick(&g, 12, 5, 0x08, 0);
+    add_shot(&g, 290, 210, 0);
+    game_update(&g, &fi);
+    CHECK(g.bricks[cell(12, 5)].reflet_timer > 0);
+    CHECK(g.projectiles[0].active == 0 || g.proj_count == 0);   /* @@shoot_off */
+}
+
+static void t_c13_monster_corner_bounce(void) {
+    begin("C13 monster: two-corner sweep, both corners → inverse_sens_xy (MAIN.ASM:3913-3932)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input();
+    clear_grid(&g);
+    lone_ball(&g, 140, 300, 0, -3, 0);
+    /* monster 32x32 at (240,192) moving (+1,+1): top-right corner enters
+     * row 12 col 5, bottom-left corner row 14 col 4. */
+    put_brick(&g, 12, 5, 0x21, 1);
+    put_brick(&g, 14, 4, 0x21, 1);
+    Monster *m = add_monster_at(&g, 240, 192, 1, 1);
+    game_update(&g, &fi);
+    CHECK(m->vx == -1);
+    CHECK(m->vy == -1);
+    CHECK(g.bricks[cell(12, 5)].active == 1);   /* a monster never damages */
+}
+
+static void t_c15_mini_shot_draws_on_a_monster(void) {
+    begin("C15 mini shot on a monster draws get_random(15) (MAIN.ASM:3199-3204)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input();
+    clear_grid(&g);
+    lone_ball(&g, 140, 300, 0, -3, 0);
+    add_monster_at(&g, 300, 200, 1, 1);
+    add_shot(&g, 310, 205, 0);
+    asm_random_reset();
+    (void)asm_get_random(15);
+    int expected = asm_get_random(1000);
+    asm_random_reset();
+    game_update(&g, &fi);
+    CHECK(g.monsters[0].active == 0);
+    CHECK(asm_get_random(1000) == expected);    /* exactly one draw consumed */
+}
+
+static void t_c16_full_options_still_consume_the_window(void) {
+    begin("C16 8 options falling: the option window is still consumed (MAIN.ASM:5466-5468)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input();
+    clear_grid(&g);
+    int i;
+    for (i = 0; i < MAX_POWERUPS_ACTIVE; i++) {
+        powerup_init(&g.powerups[i], POWERUP_BONUS, PLAY_X1 + 40 * i, 60);
+        g.powerups[i].vy = 0;
+    }
+    g.powerup_count = MAX_POWERUPS_ACTIVE;
+    g.option_spawn_timer = 100000;
+    put_brick(&g, 12, 5, 0x21, 1);       /* cell y 192-207 */
+    lone_ball(&g, 300, 212, 0, -6, 0);   /* top-left corner reaches y 206 */
+    game_update(&g, &fi);
+    CHECK(g.bricks[cell(12, 5)].active == 0);
+    CHECK(g.option_spawn_timer == 0);           /* mov delai_random_option,Off */
+}
+
+static void t_c17_kill_ball_reaches_the_floor(void) {
+    begin("C17 a ball below the line stays in play until it bounces off y=471 (MAIN.ASM:4543-4583)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input();
+    clear_grid(&g);
+    lone_ball(&g, 130, 424, 0, 4, 0);
+    int lives0 = g.lives, k;
+    /* y after frame k = 424+4k; the floor test pos+sens >= screen_y-size_y
+     * = 480-9 = 471 first holds at y = 468 (frame 12). */
+    for (k = 0; k < 11; k++) game_update(&g, &fi);
+    CHECK(g.balls[0].active == 1);
+    CHECK(g.lives == lives0);
+    game_update(&g, &fi);
+    CHECK(g.balls[0].active == 0);
+    CHECK(g.lives == lives0 - 1);
+}
+
+static void t_c19_monster_box_is_inclusive(void) {
+    begin("C19 ball centre on the monster's right edge kills it (MAIN.ASM:3195-3197 ja)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input();
+    clear_grid(&g);
+    add_monster_at(&g, 300, 200, -1, 1);
+    /* centre x = 328 + 4 = 332 = 300 + 32 */
+    lone_ball(&g, 328, 210, 0, -1, 0);
+    game_update(&g, &fi);
+    CHECK(g.monsters[0].active == 0);
+}
+
+static void t_c20_c14_bonus_life_next_frame_with_banner(void) {
+    begin("C20/C14 bonus life: next frame, PLAYING only, with the 'new life' text (MAIN.ASM:6450-6472)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input();
+    g.score = 9995;                       /* threshold 10 000 */
+    put_powerup_on(&g, POWERUP_BONUS, &g.paddle, 0);
+    int lives0 = g.lives;
+    game_update(&g, &fi);                 /* pickup: score crosses 10 000 */
+    CHECK(g.score >= 10000);
+    CHECK(g.lives == lives0);             /* detect_new_life runs at frame start */
+    game_update(&g, &fi);
+    CHECK(g.lives == lives0 + 1);
+    CHECK(g.pickup_text_type == POWERUP_NEW_LIFE);
+    CHECK(g.pickup_text_timer > 0);
+}
+
+static void t_c12_serve_on_held_button(void) {
+    begin("C12 holding fire serves (read_click is a level, MOUSE.ASM:437-465)");
+    Game g;
+    game_init(&g, NULL, NULL, DIFFICULTY_EASY, 0);
+    game_load_level(&g, 1);
+    game_spawn_ball(&g);
+    g.state = STATE_READY_TO_PLAY;
+    FrameInput fi = idle_input();
+    fi.fire_held = 1;                     /* held, no new press */
+    game_update(&g, &fi);
+    CHECK(g.state == STATE_PLAYING);
+}
+
+static void t_c18_one_shot_per_click(void) {
+    begin("C18 two clicks on two frames fire two shots (MAIN.ASM:1914-1916, no delay)");
+    Game g; boot(&g, 0);
+    clear_grid(&g);
+    FrameInput fi = idle_input();
+    g.player_option[0] = POWERUP_MINI_SHOOT;
+    game_update(&g, &fi);                 /* derive the cannon */
+    fi.fire_pressed = 1;
+    game_update(&g, &fi);
+    game_update(&g, &fi);
+    CHECK(g.proj_count == 2);
+}
+
+static void t_c2_computer_snaps_under_ball_2(void) {
+    begin("C2 computer P2: cursor_2 = ball_2.x - w/2, auto-shot every 11 frames (MAIN.ASM:5148-5166, 2121-2129)");
+    Game g;
+    game_init(&g, NULL, NULL, DIFFICULTY_EASY, 1);
+    game_load_level(&g, 1);
+    game_spawn_ball(&g);
+    g.computer_p2 = 1;
+    g.state = STATE_PLAYING;
+    FrameInput fi = idle_input();
+    /* ball_2 = slot 1, in flight at x = 400 */
+    g.balls[1].is_magnetic = 0; g.balls[1].x = 400; g.balls[1].y = 200;
+    g.balls[1].vx = 1; g.balls[1].vy = -2;
+    g.balls[0].is_magnetic = 0; g.balls[0].x = 200; g.balls[0].y = 200;
+    g.balls[0].vx = 1; g.balls[0].vy = -2;
+    game_update(&g, &fi);
+    CHECK(g.paddle_2.x == 400 - g.paddle_2.w / 2);
+
+    /* auto-shoot: delai_auto_shoot_player_2 > 10 → one shot every 11 frames */
+    g.player_option[1] = POWERUP_MINI_SHOOT;
+    g.auto_shoot_2 = 0;
+    clear_grid(&g);
+    int k;
+    for (k = 0; k < 22; k++) game_update(&g, &fi);
+    int p2_shots = 0;
+    for (k = 0; k < g.proj_count; k++) if (g.projectiles[k].owner == 1) p2_shots++;
+    CHECK(p2_shots == 2);
+}
+
+static void t_c1_attract_demo_has_twenty_balls(void) {
+    begin("C1 attract demo: Init_Demo switches on all 20 balls (MAIN.ASM:1492-1522, 7066-7085)");
+    Game g;
+    game_init(&g, NULL, NULL, DIFFICULTY_EASY, 0);
+    g.demo_active = 1;
+    game_load_level(&g, 1);
+    game_spawn_ball(&g);
+    CHECK(game_active_ball_count(&g) == 20);
+    int i, moving = 0;
+    for (i = 0; i < g.ball_count; i++)
+        if (g.balls[i].vx != 0 && !g.balls[i].is_magnetic) moving++;
+    CHECK(moving == 20);
+}
+
+static void t_c11_ship_materialises_at_board_start(void) {
+    begin("C11 telepod_ship_on at every board start, 10 frames (MAIN.ASM:1058, Blaster.inc:297-298)");
+    Game g;
+    game_init(&g, NULL, NULL, DIFFICULTY_EASY, 0);
+    game_load_level(&g, 1);
+    game_spawn_ball(&g);
+    CHECK(g.paddle.telepod_timer == 10);
+}
+
 int main(void) {
     printf("BrickBlaster — instrumental parity tests\n\n");
 
@@ -457,6 +799,24 @@ int main(void) {
     t_nbs_life_one_means_no_spare_ball();
     t_failed_level_load_still_resets_the_board();
     t_shipped_cfg_and_usr_are_read();
+    t_c1_attract_demo_has_twenty_balls();
+    t_c2_computer_snaps_under_ball_2();
+    t_c3_extra_ball_waits_speed_delai();
+    t_c4_iron_ball_is_teleported();
+    t_c5_iron_ball_arms_the_reflet();
+    t_c6_no_freeze_after_teleport();
+    t_c7_teleporter_does_not_eat_other_bricks();
+    t_c9_mini_shot_uses_its_corners();
+    t_c10_shot_arms_the_reflet();
+    t_c11_ship_materialises_at_board_start();
+    t_c12_serve_on_held_button();
+    t_c13_monster_corner_bounce();
+    t_c15_mini_shot_draws_on_a_monster();
+    t_c16_full_options_still_consume_the_window();
+    t_c17_kill_ball_reaches_the_floor();
+    t_c18_one_shot_per_click();
+    t_c19_monster_box_is_inclusive();
+    t_c20_c14_bonus_life_next_frame_with_banner();
 #if defined(__linux__)
     t_paths_init_outside_game_folder();
 #endif

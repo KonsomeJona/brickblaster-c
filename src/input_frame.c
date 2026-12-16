@@ -385,7 +385,7 @@ void frame_input_poll_p2(FrameInput *out, int mode) {
             out->p2_fire_held = IsGamepadButtonDown(1, GAMEPAD_BUTTON_RIGHT_FACE_DOWN);
         }
     }
-    /* mode 0 = computer (AI), leave all zero here — main.c calls
-     * demo_ai_player_2() after this to fill p2_* fields when control_p2 == 0.
-     * See demo.c:demo_ai_player_2 (MAIN.ASM:5131-5144 demo_move_x_player_*). */
+    /* mode 0 = computer: leave all zero here — game_update drives paddle_2
+     * itself when Game.computer_p2 is set (demo.c:demo_move_x_player_2,
+     * MAIN.ASM:5148-5166). */
 }

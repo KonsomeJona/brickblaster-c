@@ -68,7 +68,6 @@
 #include "screen_editor.h"
 extern void editor_bind_assets(Assets *a);
 #include "input_frame.h"
-#include "demo.h"
 #include "settings.h"
 #include "paths.h"
 #include <stdio.h>
@@ -169,6 +168,10 @@ static void init_game_session(void) {
                          cfg.speed_start, cfg.bonus_extra_life);
     /* Demo mode: transfer flag so game AI drives the paddle */
     if (state.demo_flag) game.demo_active = 1;
+    /* MAIN.ASM:110-116  2 players with control_2 == COMPUTER: computer_flag.
+     * game.c then drives cursor_2 exactly as demo_move_x_player_2 does. */
+    if (!state.demo_flag && state.nbs_player > 1 && state.control_p2 == 0)
+        game.computer_p2 = 1;
     /* Dev test mode: load test level with all brick types */
     if (state.dev_test) {
         game.dev_test = 1;
@@ -337,12 +340,9 @@ static void UpdateDrawFrame(void) {
         /* Poll P2 input when multiplayer active. */
         if (state.nbs_player > 1) {
             frame_input_poll_p2(&fi, state.control_p2);
-            /* Computer-controlled P2: inject AI inputs into the shared
-             * FrameInput so game.c's existing P2 pipeline (paddle_2 move,
-             * laser fire, magnetic launch) runs unchanged.
-             * ASM ref: MAIN.ASM:5131-5144 demo_move_x_player_1 (P2 twin). */
-            if (state.control_p2 == 0 && game_initialized)
-                demo_ai_player_2(&game, &fi);
+            /* Computer-controlled P2 (control_p2 == 0) is driven inside
+             * game_update from game.computer_p2 — MAIN.ASM:5148-5166
+             * demo_move_x_player_2, 3289-3290, 2118-2129. */
         }
         /* Pause: P key, ESC, gamepad Start, or the on-screen touch button
          * (hit-tested inside frame_input_poll when the touch UI is active —

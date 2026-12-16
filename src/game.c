@@ -450,13 +450,10 @@ static void compute_launch_velocity(const Game *g, int level_num, int *out_vx, i
  * player_1's counters per ASM `dual_flag off → ebp=player_1` at FONTE.ASM:89.
  * -------------------------------------------------------------------------- */
 static void clear_all_options(Game *g);
-static void inc_score_raw(Game *g, int owner, int ecx, int recurse_bonus_life);
 
+/* FONTE.ASM:70-104 inc_score. The bonus-life test is NOT here: it is
+ * detect_new_life_player_1/2, run once per frame (see detect_new_life). */
 static void inc_score(Game *g, int owner, int ecx) {
-    inc_score_raw(g, owner, ecx, 1);
-}
-
-static void inc_score_raw(Game *g, int owner, int ecx, int recurse_bonus_life) {
     /* FONTE.ASM:76-84  difficulty bonus added BEFORE ecx multiplier */
     if (g->difficulty == DIFFICULTY_HARD)        ecx += 2;
     else if (g->difficulty == DIFFICULTY_MEDIUM) ecx += 1;
@@ -470,29 +467,39 @@ static void inc_score_raw(Game *g, int owner, int ecx, int recurse_bonus_life) {
     {
         int delta = ecx * 10;  /* FONTE.ASM:98-104  loop add 10 per iter */
         int *target_score = (g->game_mode == 2 && owner == 1) ? &g->score_2 : &g->score;
-        int *target_thr   = (g->game_mode == 2 && owner == 1) ? &g->bonus_life_threshold_2 : &g->bonus_life_threshold;
-        int *target_lives = (g->game_mode == 2 && owner == 1) ? &g->lives_2 : &g->lives;
-
         *target_score += delta;
         if (*target_score > 999990) *target_score = 999990;  /* FONTE.ASM:99 clamp */
+    }
+}
 
-        /* MAIN.ASM:6451-6472 detect_new_life — bonus life trigger */
-        if (recurse_bonus_life && *target_score >= *target_thr) {
-            *target_thr += bonus_extra_life_of(g);          /* MAIN.ASM:6460-6461 */
-            (*target_lives)++;                              /* MAIN.ASM:6436 option_new_life_p */
-            if (*target_lives > BALL_MAX) *target_lives = BALL_MAX;
-            if (g->audio) audio_play(g->audio, SFX_NEW_LIFE);  /* MAIN.ASM:6429 */
-            /* MAIN.ASM:6463-6465  mov ecx,8; call inc_score — +80 bonus (P1-ASM-8)
-             * Recurse without the bonus-life check to avoid infinite loop if the
-             * +80 would itself trigger another life. */
-            inc_score_raw(g, owner, 8, 0);
-            /* option_new_life_p ends by wiping the option slots for BOTH
-             * players (MAIN.ASM:6441-6443, right after the NBS_BALL_MAX
-             * clamp), so crossing a 10 000-point threshold cancels whatever
-             * effect either player was carrying. The port used to award the
-             * life and leave the slots untouched. */
-            clear_all_options(g);
-        }
+/* MAIN.ASM:6450-6505  detect_new_life_player_1 / _player_2, called once per
+ * frame from the main loop (MAIN.ASM:1069-1070), only in PLAYING; player 2
+ * only in duel (dual_flag, MAIN.ASM:6483-6490). One award per frame:
+ *     add player_bonus_life,bonus_extra_life      (6460-6461)
+ *     mov ecx,8 / call inc_score                  (6463-6465)
+ *     option_new_life.option_text → print         (6467-6469, C14)
+ *     call option_new_life_p                      (6471-6472)
+ * option_new_life_p: iff_new_life, ++nbs_ball (NBS_BALL_MAX clamp), and both
+ * option slots wiped (MAIN.ASM:6427-6446). C20: the port tested this inside
+ * every inc_score, in any state. */
+static void detect_new_life(Game *g) {
+    int p;
+    if (g->state != STATE_PLAYING) return;
+    for (p = 0; p < 2; p++) {
+        int *score, *thr, *lives;
+        if (p == 1 && g->game_mode != 2) break;
+        score = p ? &g->score_2 : &g->score;
+        thr   = p ? &g->bonus_life_threshold_2 : &g->bonus_life_threshold;
+        lives = p ? &g->lives_2 : &g->lives;
+        if (*score < *thr) continue;                  /* MAIN.ASM:6457-6459 jb */
+        *thr += bonus_extra_life_of(g);
+        inc_score(g, p, 8);
+        g->pickup_text_type  = POWERUP_NEW_LIFE;      /* same text as the option */
+        g->pickup_text_timer = DELAI_OPTION - DELAI_INFO;
+        if (g->audio) audio_play(g->audio, SFX_NEW_LIFE);
+        (*lives)++;
+        if (*lives > BALL_MAX) *lives = BALL_MAX;
+        clear_all_options(g);
     }
 }
 
@@ -702,6 +709,40 @@ void game_load_level(Game *g, int level_num) {
 }
 
 /* --------------------------------------------------------------------------
+ * init_demo_balls — MAIN.ASM:1492-1522 Init_Demo, called by rebuild_all
+ * (MAIN.ASM:1054) right after init_first_ball, so it overrides the +3/-4
+ * launch. Only in the attract demo (`cmp test_flag,On / je @@end`: not
+ * against the computer). For EVERY ball sprite, 20 of them (Ball_1..Ball_20,
+ * MAIN.ASM:7066+):
+ *   mov [edx.sprite_status],On
+ *   call random_speed                   ; 5 draws
+ *   call teleporte_ball                 ; random free spot
+ *   mov [edx.sprite_rebond],On
+ *   mov [edx.sprite_speed_counter],speed_delai
+ *   mov [edx.sprite_angle],Off
+ * sprite_player stays as init_sprites / init_first_ball left it: player_2
+ * for ball_2 in a 2-player demo, player_1 for every other slot. Magnet and
+ * ghost were reset by start_game (MAIN.ASM:1042-1043). C1: the port used to
+ * start the demo with one ball (two in 2 players).
+ * -------------------------------------------------------------------------- */
+static void asm_random_speed(Ball *b);
+static void init_demo_balls(Game *g) {
+    int k;
+    for (k = 0; k <= BALL_MAX; k++) {
+        Ball *b = &g->balls[k];
+        int owner = (k == 1 && g->game_mode > 0) ? 1 : 0;
+        ball_init(b, b->x, b->y);
+        b->owner = owner;
+        b->is_magnetic = 0;
+        asm_random_speed(b);
+        teleport_ball_random(g, b);
+        b->speed_counter = speed_delai_of(g);
+        b->angle = 0;
+    }
+    g->ball_count = BALL_MAX + 1;
+}
+
+/* --------------------------------------------------------------------------
  * game_spawn_ball
  *
  * Place ball 0 on paddle centre, magnetic, state → READY_TO_PLAY.
@@ -733,6 +774,16 @@ void game_spawn_ball(Game *g) {
         g->ball_count = 2;
     }
 
+    /* C11: rebuild_all ends with telepod_ship_on (MAIN.ASM:1058, 4716-4748):
+     * at every (re)start of a board — new level, new game, after a lost
+     * life — each ship materialises through vaisseau_telepod_* (Init_Cursor_
+     * Telepod, MAIN.ASM:2420). The ASM blocks the game loop until the
+     * sequence ends; here it is drawn over the paddle without blocking.
+     * The matching telepod_ship_off at the end of a level (MAIN.ASM:938)
+     * is not reproduced. */
+    g->paddle.telepod_timer = PADDLE_TELEPOD_TICKS;
+    if (g->game_mode > 0) g->paddle_2.telepod_timer = PADDLE_TELEPOD_TICKS;
+
     /* Attract mode launches the ball itself — it never waits for a fire press.
      * MAIN.ASM:2761-2771  @@demo:
      *     mov ball_1.sprite_status,On / sens_x,+3 / sens_y,-4
@@ -746,6 +797,7 @@ void game_spawn_ball(Game *g) {
             ball_set_velocity(&g->balls[1], -3, -4);
             g->balls[1].is_magnetic = 0;
         }
+        init_demo_balls(g);
     }
 
     /* Bug #5: Do NOT set g->state here.  Callers set the appropriate state:
@@ -794,11 +846,12 @@ int game_level_complete(const Game *g) {
  * or when the player loses a life.
  * -------------------------------------------------------------------------- */
 static void deactivate_current_option(Game *g) {
-    /* P1-ASM-31: MAIN.ASM:6322 play_sound iff_option_off — but only when
-     * there is a timed effect to clear. Guard against no-op calls (called
-     * by apply_powerup / game_load_level even when nothing is active). */
-    int had_option = (g->current_option != POWERUP_COUNT && g->current_option_count > 0);
-    if (had_option && g->audio) audio_play(g->audio, SFX_POWERUP_OFF);
+    /* Silent. iff_option_off belongs to the timer expiry only
+     * (@@current_option_off, MAIN.ASM:6321-6322 — played by
+     * tick_option_timer); test_game_over and the level change clear the
+     * option without a sound (MAIN.ASM:4669-4672). C8: the sound used to
+     * be gated on current_option_count > 0, i.e. muted at expiry (count
+     * already 0) and played on a lost life or a new level. */
 
     switch (g->current_option) {
     /* No POWERUP_MAGNETIC case: magnetic never occupies current_option
@@ -1074,7 +1127,7 @@ static void apply_powerup(Game *g, PowerupType type, int collected_by) {
         /* MAIN.ASM:option_20_ball_p  mov ecx,20; call add_ball
          * add_ball skips active slots without decrementing ecx → fills all
          * inactive slots (up to 20 total). Equivalent to fill-to-max. */
-        if (g->ball_count < BALL_MAX + 1) spawn_extra_balls(g, BALL_MAX + 1 - g->ball_count, collected_by);
+        spawn_extra_balls(g, BALL_MAX + 1 - game_active_ball_count(g), collected_by);
         break;
 
     /* ------------------------------------------------------------------
@@ -1312,18 +1365,17 @@ static void apply_powerup(Game *g, PowerupType type, int collected_by) {
      * ------------------------------------------------------------------ */
     case POWERUP_TELEPOD:
         {
-            int teleported = 0;
             int tj;
             for (tj = 0; tj < g->ball_count; tj++) {
                 if (!g->balls[tj].active) continue;
                 teleport_ball_random(g, &g->balls[tj]);
-                g->balls[tj].telepod_timer = DELAI_TELEPOD;
-                teleported = 1;
             }
-            /* MAIN.ASM:2420-2460 Init_Cursor_Telepod — the collecting
-             * paddle plays the vaisseau_telepod_* 10-frame animation
-             * while the balls are invisible mid-jump. */
-            owner_paddle->telepod_timer = PADDLE_TELEPOD_TICKS;
+            /* No freeze and no paddle animation here (C6, C11): the balls
+             * move on at once, and option_telepod_p is a bare `ret`
+             * (MAIN.ASM:6634-6637). Init_Cursor_Telepod (MAIN.ASM:2420)
+             * is only reached from telepod_ship_on / telepod_ship_off, at
+             * the start and end of a level (MAIN.ASM:938, 1058) — see
+             * game_load_level. */
         }
         break;
 
@@ -1452,13 +1504,9 @@ static void tick_option_timer(Game *g) {
      * ball and magnetic_flag. Magnetic never occupies current_option (its
      * handler restores old_option, MAIN.ASM:6745-6750), so it expires via
      * this path only. */
+    if (g->audio) audio_play(g->audio, SFX_POWERUP_OFF);   /* MAIN.ASM:6322 */
     if (g->magnetic_flag) {
         int j;
-        /* If magnetic was the only effect (current_option slot empty),
-         * deactivate_current_option below would skip iff_option_off —
-         * the ASM plays it on every @@current_option_off pass. */
-        if (g->current_option == POWERUP_COUNT && g->audio)
-            audio_play(g->audio, SFX_POWERUP_OFF);
         g->magnetic_flag = 0;
         for (j = 0; j < g->ball_count; j++) g->balls[j].is_magnetic = 0;
     }
@@ -1695,18 +1743,14 @@ static void tick_speed_counter(Game *g) {
          *     mov [edx.sprite_speed_counter],eax     (MAIN.ASM:2797-2798)
          * so an extra ball from a multi-ball waits the full 1500 frames before
          * its first speed-up, whatever the level. */
-        if (g->balls[i].speed_counter <= 0 && g->balls[i].vy >= 0) {
+        /* C3: seeded with speed_delai whatever the direction — an extra
+         * ball (create_ball forces vy < 0) used to get speed_level here. */
+        if (g->balls[i].speed_counter <= 0) {
             g->balls[i].speed_counter = speed_delai_of(g);
         }
         int apply = 0;
         /* MAIN.ASM:3390-3394 per-ball decrement gate. */
         if (g->balls[i].vy < 0) {
-            /* If ctr is still 0 (never seeded) seed with speed_level*3 before
-             * first decrement, matching the ASM which spawns with
-             * sprite_speed_counter = speed_delai (MAIN.ASM:1475). */
-            if (g->balls[i].speed_counter <= 0) {
-                g->balls[i].speed_counter = g->speed_level;
-            }
             g->balls[i].speed_counter--;
             if (g->balls[i].speed_counter <= 0) apply = 1;
         }
@@ -1750,135 +1794,6 @@ static void tick_speed_counter(Game *g) {
             min_ctr = g->balls[i].speed_counter;
     }
     g->speed_counter = min_ctr;
-}
-
-/* --------------------------------------------------------------------------
- * projectile_hit_brick — check one projectile against the brick grid.
- *
- * ASM ground truth: MAIN.ASM:1083  call refresh_shoot
- *   refresh_shoot iterates each active tir (projectile) and checks whether
- *   the tir's top-centre pixel falls inside a brick cell.  If so it calls
- *   detect_brique (MAIN.ASM:3947) which decrements HP and possibly destroys.
- *
- * Collision test (derived from MAIN.ASM:3947-4004  detect_brique):
- *   1. Convert projectile top-centre to grid col/row
- *      col = (px - bord_x) / brique_size_x      MAIN.ASM:3962  shr ebx,5
- *      row = (py - bord_y) / brique_size_y       MAIN.ASM:3969  shr eax,4
- *   2. Skip empty (absente, MAIN.ASM:3977) / invalid (invalide, MAIN.ASM:3979)
- *   3. Indestructible bricks bounce the projectile but take no damage
- *      (MAIN.ASM:3981  cmp al,incassable  jae @@collision)
- *   4. Normal bricks: dec HP (MAIN.ASM:3996  dec B [esi+ebx])
- *   5. Destroyed when HP==0 (MAIN.ASM:4004  cmp B,absente)
- *
- * The projectile is consumed (active=0) on ANY solid brick hit.
- * Transparent bricks are not solid — projectile passes through.
- *
- * Returns 1 if the projectile was consumed, 0 otherwise.
- * -------------------------------------------------------------------------- */
-static int projectile_hit_brick(Game *g, Projectile *p)
-{
-    int px, py, pw, col, row, idx;
-    Brick *b;
-    int destroyed, score_delta;
-
-    /* Top-centre of projectile sprite — matches ASM sprite origin check.
-     * MAIN.ASM:3962  the x coordinate used is the centre of the sprite */
-    pw = p->is_big ? VAISSEAU_TIR_BIG_SIZE_X : VAISSEAU_TIR_SIZE_X;
-    px = p->x + pw / 2;
-    py = p->y;  /* top edge of projectile (moving upward) */
-
-    /* Bounds check: must be inside the play area brick grid.
-     * MAIN.ASM:3497  bord_x (112) .. limite_x (528) */
-    if (px < PLAY_X1 || px >= PLAY_X2) return 0;
-    if (py < PLAY_Y1 || py >= SCREEN_H) return 0;
-
-    /* Grid cell from pixel — MAIN.ASM:3962-3969 */
-    col = (px - BRICK_ORIGIN_X) / BRICK_W;   /* MAIN.ASM:3962  shr ebx,5 */
-    row = (py - BRICK_ORIGIN_Y) / BRICK_H;   /* MAIN.ASM:3969  shr eax,4 */
-    idx = row * BRICK_COLS + col;
-    if (idx < 0 || idx >= BRICK_COUNT) return 0;
-
-    b = &g->bricks[idx];
-
-    /* Skip empty / invalid cells — MAIN.ASM:3977-3979 */
-    if (!b->active || b->raw == ABSENTE || b->raw == INVALIDE) return 0;
-
-    /* Apply damage — MAIN.ASM:3996  dec B [esi+ebx] (damage = 1) */
-    destroyed = brick_hit(b, 1);
-
-    /* Sound — three cases, not two:
-     *   MAIN.ASM:4055  iff_incassable  → indestructible brick        (WALL)
-     *   MAIN.ASM:4032  iff_normale     → brick DESTROYED             (BOUNCE)
-     *   MAIN.ASM:4108  iff_multi       → brick damaged, still standing
-     * The last one is reached by `cmp B [esi+ebx],absente / jne @@redraw_brique`
-     * (MAIN.ASM:4004-4005): "multi" is a multi-HIT brick, not multi-ball. Its
-     * slot is aliased onto iff_incassable (FILE.ASM:744-746), so it is WALL. */
-    if (g->audio) {
-        if (b->type == BRICK_INDESTRUCTIBLE) audio_play(g->audio, SFX_WALL_HIT);
-        else if (destroyed)                  audio_play(g->audio, SFX_BRICK_HIT);
-        else                                 audio_play(g->audio, SFX_WALL_HIT);
-    }
-#if defined(BRICKBLASTER_MOBILE)
-    platform_vibrate(10);
-#endif
-
-    /* Update raw level data so game_level_complete() stays accurate */
-    if (destroyed) {
-        g->current_level.bricks[idx] = ABSENTE;
-    }
-
-    /* P0-ASM-1: projectile brick destruction uses inc_score helper
-     * (difficulty + night scaling + bonus-life trigger + +80 bonus).
-     * MAIN.ASM:4024-4026 call inc_score ecx=1. */
-    if (destroyed) {
-        inc_score(g, p->owner, 1);
-    }
-    (void)score_delta;  /* kept for compat; unused after helper */
-
-    /* Powerup spawn on destroy — MAIN.ASM:1067 detect_new_option
-     * FILE.ASM:1139  delai_between_option = 60 frames */
-    if (destroyed && g->powerup_count < MAX_POWERUPS_ACTIVE) {
-        int limit = powerup_spacing(g);
-        int spawn_ok = g->dev_test || (g->option_spawn_timer >= limit);
-        if (spawn_ok) {
-            /* F6-01: consult cfg-injected freq table first, fall back to
-             * hardcoded powerup_freq_table[] if no override present. */
-            PowerupType pt = g->dev_test ? dev_next_powerup(g)
-                                         : pick_powerup_cfg(g);
-            /* Iter3-B: MAIN.ASM:5466-5468  cmp delai_random_option,eax /
-             * jb @@end / mov delai_random_option,Off — the window is
-             * consumed BEFORE the frequency roll, so a failed draw still
-             * resets the counter. */
-            g->option_spawn_timer = 0;
-            if (pt < POWERUP_COUNT) {
-                int bx = level_brick_x(idx);
-                int by = level_brick_y(idx);
-                powerup_init(&g->powerups[g->powerup_count], pt, bx, by);
-                /* F5 P1-ASM-35: tag with destroyer's owner (projectile path). */
-                g->powerups[g->powerup_count].owner = p->owner;
-                g->powerup_count++;
-            }
-        }
-    }
-
-    /* Big shoot pierces EVERYTHING, indestructible bricks included; it only
-     * ends at the top wall. It is spawned with `mov [edx.sprite_rebond],Off`
-     * (MAIN.ASM:1946), detect_colision_brique refuses to set new_direction for
-     * a rebond-Off sprite (`cmp [edx.sprite_rebond],Off / je @@cont`,
-     * MAIN.ASM:3863-3864), and change_direction returns at `cmp
-     * new_direction,Off / je @@end` (MAIN.ASM:3908-3909) — so it never reaches
-     * @@shoot_off, the only place a shot is destroyed. The port used to
-     * consume it on an indestructible brick.
-     * Mini shoot keeps rebond On, so it does set new_direction and dies at
-     * @@shoot_off; transparent cells are pass-through as for the ball. */
-    if (p->is_big) {
-        return 0;   /* projectile survives, keeps moving up */
-    }
-    if (!p->is_big && b->type == BRICK_TRANSPARENT) {
-        return 0;   /* mini projectile passes through transparents */
-    }
-    p->active = 0;
-    return 1;
 }
 
 /* --------------------------------------------------------------------------
@@ -1994,6 +1909,198 @@ static void teleport_ball_random(Game *g, Ball *b) {
 }
 
 /* --------------------------------------------------------------------------
+ * try_spawn_option — MAIN.ASM:5455-5525 random_options, called by
+ * detect_brique for every destroyed brick (MAIN.ASM:4030).
+ * The window is consumed and the option drawn BEFORE the search for a free
+ * Option sprite (MAIN.ASM:5466-5477, then 5515-5520 over the 8 sprites of
+ * MAIN.ASM:7057-7064): with 8 options already falling nothing appears, but
+ * the window is still reset and the draw still made (C16).
+ * -------------------------------------------------------------------------- */
+static void try_spawn_option(Game *g, int brick_idx, int owner)
+{
+    int limit = powerup_spacing(g);
+    int spawn_ok = g->dev_test || (g->option_spawn_timer >= limit);
+    if (!spawn_ok) return;
+    /* F6-01: cfg-injected freq table (fallback: powerup_freq_table[]). */
+    PowerupType pt = g->dev_test ? dev_next_powerup(g) : pick_powerup_cfg(g);
+    /* Iter3-B: MAIN.ASM:5466-5468 — window consumed BEFORE the frequency
+     * roll; a failed draw still resets the counter. */
+    g->option_spawn_timer = 0;
+    if (pt < POWERUP_COUNT && g->powerup_count < MAX_POWERUPS_ACTIVE) {
+        powerup_init(&g->powerups[g->powerup_count], pt,
+                     level_brick_x(brick_idx), level_brick_y(brick_idx));
+        /* F5 P1-ASM-35: tag with the destroyer's owner. */
+        g->powerups[g->powerup_count].owner = owner;
+        g->powerup_count++;
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * apply_brick_events — the side effects detect_brique runs inline, replayed
+ * in sweep order from the BrickCollision event list (so random draws keep
+ * the 1999 interleaving: a teleport and an option roll in the same sweep
+ * happen in the order the corners met them).
+ *   teleporter   → teleporte_ball (balls only; a shot returns at once,
+ *                  MAIN.ASM:1529-1530) + iff_telepod   (MAIN.ASM:4068-4074)
+ *   incassable   → iff_incassable (reflet armed by the sweep) (4055)
+ *   destroyed    → inc_score ecx=1, random_options, iff_normale (4022-4032)
+ *   still standing → iff_multi, aliased onto iff_incassable (4108,
+ *                  FILE.ASM:744-746) — SFX_WALL_HIT
+ * Every destroyed brick scores and rolls its option, whatever else the
+ * sweep met: the teleporter used to `continue` past them (C7). An iron ball
+ * on a teleporter is teleported and an iron ball on an incassable gets the
+ * sound and the reflet (C4, C5): rebond only gates new_direction.
+ * -------------------------------------------------------------------------- */
+static void apply_brick_events(Game *g, const BrickCollision *bc, int owner,
+                               Ball *ball)
+{
+    int k;
+    for (k = 0; k < bc->hit_count; k++) {
+        int idx  = bc->hit_indices[k];
+        int type = bc->hit_type[k];
+        if (idx < 0 || idx >= BRICK_COUNT) continue;
+        if (type == BRICK_TELEPORTER) {
+            if (ball) teleport_ball_random(g, ball);
+            if (g->audio) audio_play(g->audio, SFX_TELEPOD);
+            continue;
+        }
+        if (type == BRICK_INDESTRUCTIBLE) {
+            if (g->audio) audio_play(g->audio, SFX_WALL_HIT);
+            continue;
+        }
+        if (bc->destroyed_flag[k]) {
+            g->current_level.bricks[idx] = ABSENTE;  /* keeps game_level_complete exact */
+            inc_score(g, owner, 1);
+            try_spawn_option(g, idx, owner);
+            if (g->audio) audio_play(g->audio, SFX_BRICK_HIT);
+        } else {
+            if (g->audio) audio_play(g->audio, SFX_WALL_HIT);
+        }
+    }
+#if defined(BRICKBLASTER_MOBILE)
+    if (bc->hit_count > 0) platform_vibrate(10);
+#endif
+}
+
+/* --------------------------------------------------------------------------
+ * monster_hit_test — MAIN.ASM:3174-3197 _detect_colision_monster: the
+ * sprite's CENTRE (pos + size/2 on both axes) against the monster box,
+ * bounds INCLUSIVE on both ends (`jb` low, `ja` high — C19).
+ * -------------------------------------------------------------------------- */
+static int monster_hit_test(int sx, int sy, int sw, int sh, const Monster *m)
+{
+    int cy = sy + sh / 2;
+    int cx = sx + sw / 2;
+    if (cy < m->y || cy > m->y + MONSTER_H) return 0;
+    if (cx < m->x || cx > m->x + MONSTER_W) return 0;
+    return 1;
+}
+
+/* MAIN.ASM:3199-3204  rebond On: get_random(15) → new_direction →
+ * change_direction (MAIN.ASM:3905-3932). Returns the drawn value (0 = no-op).
+ * For a ball the table is applied here; for a shot any non-zero value is
+ * @@shoot_off (MAIN.ASM:3910-3911), decided by the caller. */
+static int monster_random_direction(Ball *b)
+{
+    int r = asm_get_random(15);
+    if (!b) return r;
+    switch (r) {
+        case 0: break;                                  /* MAIN.ASM:3908-3909 */
+        case 1: case 5: case 10: case 14: ball_bounce_x(b); break;
+        case 2: case 6: case 9:  case 13: ball_bounce_y(b); break;
+        default: ball_bounce_x(b); ball_bounce_y(b); break; /* inverse_sens_xy */
+    }
+    return r;
+}
+
+/* Ball against every live monster — MAIN.ASM:3129-3147 detect_colision_monster,
+ * called from Refresh_Ball between the brick sweep and move_ball
+ * (MAIN.ASM:2866-2869), so against the monsters' positions of the previous
+ * frame. No break: the ASM loop tests every monster with the same sprite. */
+static void ball_vs_monsters(Game *g, Ball *b)
+{
+    int j;
+    for (j = 0; j < NBS_MONSTER; j++) {
+        Monster *m = &g->monsters[j];
+        if (!m->active) continue;
+        if (!monster_hit_test(b->x, b->y, BALL_W, BALL_H, m)) continue;
+        /* MAIN.ASM:3199-3200  cmp [edx.sprite_rebond],Off / je @@cont */
+        if (!b->is_iron) monster_random_direction(b);
+        if (g->audio) audio_play(g->audio, SFX_DEL_MONSTER);   /* MAIN.ASM:3206 */
+        inc_score(g, b->owner, 3);                              /* MAIN.ASM:3208-3214 */
+        monster_kill(m);                                        /* MAIN.ASM:3218-3222 */
+#if defined(BRICKBLASTER_MOBILE)
+        platform_vibrate(30);
+#endif
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * shot_step — one shot through Refresh_Shoot (MAIN.ASM:2903-2925):
+ *   detect_colision_wall → (PLAYING) detect_colision_brique →
+ *   detect_colision_monster → move_ball.
+ * Shot sprites: gros tir 8x42, rebond Off (MAIN.ASM:1943-1946); mini tir
+ * 3x13, rebond On (MAIN.ASM:1973-1975); both sens_y = -4 (MAIN.ASM:1934, 2143).
+ * The brick sweep is the ball's own (two corners, top-left and bottom-right
+ * for vx = 0, vy < 0), not a single top-centre point (C9).
+ * A shot that sets new_direction dies (@@shoot_off, MAIN.ASM:3910-3911):
+ * only the mini shot can, the big one has rebond Off and pierces.
+ * -------------------------------------------------------------------------- */
+#define SHOT_SPEED_Y 4   /* MAIN.ASM:1934  mov [edx.sprite_sens_y],-4 */
+static void shot_step(Game *g, Projectile *p)
+{
+    int sw = p->is_big ? SHOOT_W : MINI_SHOOT_W;
+    int sh = p->is_big ? SHOOT_H : MINI_SHOOT_H;
+    int j;
+
+    /* MAIN.ASM:3500-3528 detect_colision_wall, shot → @@shoot_off.
+     * x: min bord_x, max limite_x - size_x; y: min bord_y (unsigned jbe:
+     * pos_y - 4 <= 0, or negative). */
+    {
+        int nx = p->x, ny = p->y - SHOT_SPEED_Y;
+        if (nx >= PLAY_X2 - sw || nx <= PLAY_X1 ||
+            ny >= SCREEN_H - sh || ny <= PLAY_Y1) {
+            p->active = 0;
+            return;
+        }
+    }
+
+    if (g->state == STATE_PLAYING) {
+        Ball s;
+        BrickCollision bc;
+        memset(&s, 0, sizeof(s));
+        s.x = p->x; s.y = p->y; s.vx = 0; s.vy = -SHOT_SPEED_Y;
+        s.active = 1; s.owner = p->owner;
+        bc = collision_sweep(&s, sw, sh, !p->is_big, SWEEP_SHOT,
+                             g->bricks, BRICK_COUNT);
+        apply_brick_events(g, &bc, p->owner, NULL);
+        if (bc.face != FACE_NONE) p->active = 0;   /* @@shoot_off */
+
+        /* detect_colision_monster runs even after @@shoot_off: it does not
+         * look at the shot's status (MAIN.ASM:3129-3147). */
+        for (j = 0; j < NBS_MONSTER; j++) {
+            Monster *m = &g->monsters[j];
+            if (!m->active) continue;
+            if (!monster_hit_test(p->x, p->y, sw, sh, m)) continue;
+            /* Mini shot: rebond On → get_random(15); 0 leaves it alive, any
+             * other value is @@shoot_off (C15). Big shot: no draw. */
+            if (!p->is_big && monster_random_direction(NULL) != 0)
+                p->active = 0;
+            if (g->audio) audio_play(g->audio, SFX_DEL_MONSTER);
+            inc_score(g, p->owner, 3);
+            monster_kill(m);
+#if defined(BRICKBLASTER_MOBILE)
+            platform_vibrate(30);
+#endif
+        }
+    }
+
+    /* MAIN.ASM:2919  move_ball — a shot switched Off above is not moved
+     * again, and its sprite is erased. */
+    if (p->active) p->y -= SHOT_SPEED_Y;
+}
+
+/* --------------------------------------------------------------------------
  * game_update
  *
  * Per-frame game logic.  Must be called once per frame at 60 Hz.
@@ -2076,6 +2183,12 @@ void game_update(Game *g, const FrameInput *input) {
     if (g->game_mode > 0) sync_paddle_from_option(g, 1);
 
     tick_option_timer(g);
+    detect_new_life(g);                 /* MAIN.ASM:1069-1070 */
+
+    /* DRAW.ASM:155-156  wait_synchro bumps both auto-shoot delays on every
+     * frame (C2). */
+    g->auto_shoot_1++;
+    g->auto_shoot_2++;
 
     /* Powerup spawn cooldown: increment every frame, not per brick destroy.
      * MAIN.ASM:1067  call detect_new_option
@@ -2154,8 +2267,9 @@ void game_update(Game *g, const FrameInput *input) {
         paddle_move(&g->paddle, dx);
     }
 
-    /* Multiplayer: move paddle_2 with P2 input. */
-    if (g->game_mode > 0) {
+    /* Multiplayer: move paddle_2 with P2 input — unless demo_move_x_player_2
+     * (MOUSE.ASM:29-30) takes cursor_2 over: attract demo or computer P2. */
+    if (g->game_mode > 0 && !demo_move_x_player_2(g)) {
         int dx2 = 0;
         if (input->p2_left)  dx2 -= (int)g->paddle_2.speed;
         if (input->p2_right) dx2 += (int)g->paddle_2.speed;
@@ -2171,6 +2285,18 @@ void game_update(Game *g, const FrameInput *input) {
     if (fire_pressed) {
         g->demo_timer = DELAI_DEMO;   /* any input resets demo timer */
     }
+    /* C12: read_click (MOUSE.ASM:437-465) reads the button STATE — the serve
+     * (MAIN.ASM:5286-5287) and the magnet release (MAIN.ASM:3274-3278) fire
+     * while the button is held, not on the press edge. Kept on the edge on
+     * touch platforms (web, Android), where a finger held down to drag the
+     * paddle would otherwise serve at once. */
+#if defined(PLATFORM_WEB) || defined(PLATFORM_ANDROID) || defined(BRICKBLASTER_MOBILE)
+    const int fire_level    = fire_pressed;
+    const int p2_fire_level = input->p2_fire;
+#else
+    const int fire_level    = fire_pressed || input->fire_held;
+    const int p2_fire_level = input->p2_fire || input->p2_fire_held;
+#endif
 
     /* ONE click launches BOTH balls. detect_start_game has a single gate —
      *     cmp computer_flag,On / je @@pass
@@ -2185,8 +2311,8 @@ void game_update(Game *g, const FrameInput *input) {
      * revision gated each ball on its owner's fire, so in coop the second
      * ball sat glued until that player pressed their own key. */
     {
-        int p1_fire = fire_pressed;
-        int p2_fire = (g->game_mode > 0) ? input->p2_fire : 0;
+        int p1_fire = fire_level;
+        int p2_fire = (g->game_mode > 0) ? p2_fire_level : 0;
         if ((g->state == STATE_READY_TO_PLAY || g->state == STATE_READY_TO_PLAY_AGAIN)
             && (p1_fire || p2_fire)) {
             /* Launch ball(s): MAIN.ASM:5290  mov game_mode,PLAYING */
@@ -2301,9 +2427,12 @@ void game_update(Game *g, const FrameInput *input) {
                  * demo_flag on the P1 path, so a computer-driven P1 still
                  * reads the click. The port has no computer_flag for P1
                  * (only control_p2), so there is nothing to gate on yet. */
-                int owner_fire = g->demo_active ? 1
-                               : ((g->balls[i].owner == 1) ? input->p2_fire
-                                                           : fire_pressed);
+                /* MAIN.ASM:3289-3290: player_two's branch tests demo_flag
+                 * only, which is also On against the computer (C2). */
+                int owner_fire = (g->demo_active
+                                  || (g->computer_p2 && g->balls[i].owner == 1)) ? 1
+                               : ((g->balls[i].owner == 1) ? p2_fire_level
+                                                           : fire_level);
                 if (!owner_fire) continue;
                 /* MAIN.ASM:3238-3245 clear magnetic_flag bit for this player */
                 g->magnetic_flag &= ~((g->balls[i].owner == 1) ? PLAYER_TWO : PLAYER_ONE);
@@ -2362,10 +2491,18 @@ void game_update(Game *g, const FrameInput *input) {
          * and @@auto_shoot fires whenever `delai_auto_shoot_player_1 > 10`,
          * a counter bumped once per frame by wait_synchro (MAIN.ASM:1907-1920,
          * DRAW.ASM:154-156). Without it, a SHOOT the demo picks up is never
-         * used. gun_cooldown already provides the rate limit. */
-        int shoot_now = fire_pressed || (g->demo_active && (g->frame % 11) == 0);
-        if (shoot_now && g->paddle.gun_cooldown == 0
-            && g->proj_count < MAX_PROJECTILES) {
+         * used. The counter is reset even when no shot sprite is free.
+         * A human player fires once per click edge (player_click_flag,
+         * MAIN.ASM:1914-1916, 2034-2035) with NO other delay: gun_cooldown
+         * is only the muzzle-flash counter now (C18). */
+        int shoot_now;
+        if (g->demo_active) {
+            shoot_now = (g->auto_shoot_1 > 10);          /* MAIN.ASM:1918-1919 */
+            if (shoot_now) g->auto_shoot_1 = 0;          /* MAIN.ASM:1920 */
+        } else {
+            shoot_now = fire_pressed;
+        }
+        if (shoot_now && g->proj_count < MAX_PROJECTILES) {
             Projectile *p = &g->projectiles[g->proj_count];
 
             /* Y is set ONCE, before the big/mini split:
@@ -2435,8 +2572,18 @@ void game_update(Game *g, const FrameInput *input) {
         if (g->paddle_2.gun_cooldown > 0)
             g->paddle_2.gun_cooldown--;
 
-        if (input->p2_fire && g->paddle_2.gun_cooldown == 0
-            && g->proj_count < MAX_PROJECTILES) {
+        /* MAIN.ASM:2121-2129  Detect_Shoot_player_2: `cmp demo_flag,On /
+         * je @@auto_shoot` — the computer player 2 (and the 2-player
+         * attract demo) fires whenever delai_auto_shoot_player_2 > 10,
+         * i.e. every 11 frames; a human fires on the click edge (C2, C18). */
+        int shoot2_now;
+        if (g->demo_active || g->computer_p2) {
+            shoot2_now = (g->auto_shoot_2 > 10);
+            if (shoot2_now) g->auto_shoot_2 = 0;
+        } else {
+            shoot2_now = input->p2_fire;
+        }
+        if (shoot2_now && g->proj_count < MAX_PROJECTILES) {
             Projectile *p = &g->projectiles[g->proj_count];
 
             /* Same geometry as P1 — MAIN.ASM:2145-2200 mirrors 1932-1992. */
@@ -2492,8 +2639,13 @@ void game_update(Game *g, const FrameInput *input) {
      * The port used to bounce off walls BEFORE the paddle, which changes the
      * outcome in the corner case where a ball touches both: the paddle's
      * per-zone inc/dec_angle_x rewrites vx that the wall bounce then negates.
-     * (Monster collision still runs in its own later pass — a remaining,
-     * documented ordering deviation.)
+     * detect_colision_monster now runs inside this loop too, before
+     * move_ball, against the monsters' previous-frame positions (monsters
+     * move later, in Refresh_Monster).
+     * A ball in the Kill state (below the paddle line, MAIN.ASM:4543-4545)
+     * skips both cursor tests (`cmp sprite_status,kill / je @@ok`,
+     * MAIN.ASM:2837-2838) but keeps walls, bricks, monsters and move, and
+     * still counts as in play (C17).
      * ======================================================================= */
     for (i = 0; i < g->ball_count; i++) {
         if (!g->balls[i].active) continue;
@@ -2505,7 +2657,7 @@ void game_update(Game *g, const FrameInput *input) {
          * miss and the ghost would bounce like a regular ball, leaving
          * the attract demo stuck on an immortal ghost.
          * MAIN.ASM:4208-4209  cmp sprite_ghost,On → @@end_ghost. */
-        if (g->balls[i].is_ghost && g->balls[i].vy > 0) {
+        if (!g->balls[i].kill && g->balls[i].is_ghost && g->balls[i].vy > 0) {
             int bx = g->balls[i].x, by = g->balls[i].y;
             int ghost_burst = 0;
             int burst_owner = 0;
@@ -2570,7 +2722,7 @@ void game_update(Game *g, const FrameInput *input) {
          *                        cmp [edx.sprite_player],O cursor_1; jne @@end
          *   MAIN.ASM:4281-4284  same gate for cursor_2/player_2.
          * In solo + coop, either paddle can hit any ball. */
-        {
+        if (!g->balls[i].kill) {
             int vy_before = g->balls[i].vy;
             int prev_vy = g->balls[i].vy;
             int mag_p1 = (g->magnetic_flag & PLAYER_ONE) ? 1 : 0;
@@ -2625,341 +2777,61 @@ void game_update(Game *g, const FrameInput *input) {
 #endif
         }
 
-        /* Brick collision with trajectory interpolation.
-         * MAIN.ASM  detect_colision_brique:3831 */
+        /* MAIN.ASM:2867  detect_colision_brique, events replayed in sweep
+         * order by apply_brick_events. No freeze after a teleport: the ASM
+         * moves the ball on at once (DELAI_TELEPOD only paces the teleporter
+         * bricks' own animation, MAIN.ASM:6154-6157) — C6. */
         bc = collision_bricks(&g->balls[i], g->bricks, BRICK_COUNT);
+        apply_brick_events(g, &bc, g->balls[i].owner, &g->balls[i]);
 
-        /* Teleport timer tick: ball is invisible/frozen for DELAI_TELEPOD frames,
-         * then reappears at the destination teleporter brick.
-         * MAIN.ASM:4071  Blaster.inc:416  DELAI_TELEPOD = 5 */
-        if (g->balls[i].telepod_timer > 0) {
-            g->balls[i].telepod_timer--;
-            continue;  /* skip all physics while teleporting */
-        }
-
-        if (bc.hit && bc.brick_index >= 0) {
-            /* Ghost balls break bricks and bounce like any other ball:
-             * detect_brique (MAIN.ASM:3947-4111) never tests sprite_ghost —
-             * the ONLY ghost test is in the paddle collision
-             * (MAIN.ASM:4207-4209 @@inverse_sens_y: cmp [edx.sprite_ghost],On
-             * / je @@end_ghost), handled above. */
-
-            /* Teleporter brick: MAIN.ASM:4067-4073 @@teleportation calls
-             * Teleporte_Ball which picks a random free position in the
-             * play area (NOT another teleporter brick — common mis-read
-             * of the logic). Mirrors `teleport_ball_random`. */
-            if (g->bricks[bc.brick_index].type == BRICK_TELEPORTER) {
-                teleport_ball_random(g, &g->balls[i]);
-                g->balls[i].telepod_timer = DELAI_TELEPOD;
-                if (g->audio) audio_play(g->audio, SFX_TELEPOD);
-                /* Skip normal scoring/powerup spawn for teleporter hits */
-                ball_move(&g->balls[i]);
-                if (ball_lost(&g->balls[i])) {
-                    if (g->audio) audio_play(g->audio, SFX_BALL_LOST);
-#if defined(BRICKBLASTER_MOBILE)
-                    platform_vibrate(150);
-#endif
-                    g->balls[i].active = 0;
-                    if (g->balls[i].owner == 1) g->p2_ball_lost_pending = 1;
-                    else                         g->p1_ball_lost_pending = 1;
-                }
-                continue;
-            }
-
-            /* Sound on first brick hit — three cases:
-             *   MAIN.ASM:4055  iff_incassable → indestructible        (WALL)
-             *   MAIN.ASM:4032  iff_normale    → brick DESTROYED       (BOUNCE)
-             *   MAIN.ASM:4108  iff_multi      → damaged, still standing
-             * iff_multi is a multi-HIT brick surviving its hit, reached by
-             * `cmp B [esi+ebx],absente / jne @@redraw_brique`
-             * (MAIN.ASM:4004-4005), and its slot is aliased onto
-             * iff_incassable (FILE.ASM:744-746) — so it is WALL too. */
-            if (g->audio) {
-                int primary_destroyed = 0;
-                for (int hf = 0; hf < bc.hit_count; hf++) {
-                    if (bc.hit_indices[hf] == bc.brick_index) {
-                        primary_destroyed = bc.destroyed_flag[hf];
-                        break;
-                    }
-                }
-                if (g->bricks[bc.brick_index].type == BRICK_INDESTRUCTIBLE)
-                    audio_play(g->audio, SFX_WALL_HIT);
-                else if (primary_destroyed)
-                    audio_play(g->audio, SFX_BRICK_HIT);
-                else
-                    audio_play(g->audio, SFX_WALL_HIT);
-            }
-#if defined(BRICKBLASTER_MOBILE)
-            platform_vibrate(10);
-#endif
-        }
-
-        /* P0-ASM-4 / P0-ASM-1: iterate ALL bricks damaged this frame so each
-         * gets its score, break-anim and powerup-spawn attempt independently.
-         * Mirrors MAIN.ASM:3996 `dec B [esi+ebx]` applied per-corner-per-sub-step.
-         * This also covers transparent bricks (bc.hit would be 0 but hit_count
-         * may still contain them with no-bounce semantics). */
-        {
-            int hi;
-            for (hi = 0; hi < bc.hit_count; hi++) {
-                int hidx = bc.hit_indices[hi];
-                int hdest = bc.destroyed_flag[hi];
-                Brick *hb;
-                if (hidx < 0 || hidx >= BRICK_COUNT) continue;
-                hb = &g->bricks[hidx];
-
-                /* Update raw level data on destruction. No break animation
-                 * here: the break_ball anim has exactly two sites in the ASM
-                 * (MAIN.ASM:4183-4205 / 4306-4328 @@end_ghost — a ghost ball
-                 * bursting on the paddle), never brick destruction. */
-                if (hdest) {
-                    g->current_level.bricks[hidx] = ABSENTE;
-                }
-
-                /* Play brick-hit SFX for transparent bricks too (they don't
-                 * appear in bc.brick_index which only tracks bounceable hits). */
-                if (hb->type == BRICK_TRANSPARENT && g->audio && hdest) {
-                    audio_play(g->audio, SFX_BRICK_HIT);
-                }
-
-                /* P0-ASM-1: score only on destroy, using inc_score helper for
-                 * difficulty/night scaling + bonus-life trigger.
-                 * MAIN.ASM:4024-4026 call inc_score (ecx=1) → 10/20/30 e/m/h. */
-                if (hdest) {
-                    inc_score(g, g->balls[i].owner, 1);
-                }
-
-                /* Powerup spawn — per-frame cooldown gate (only one spawn per
-                 * Time_Between_Option window, P1-ASM-34). FILE.ASM:1139-1141 */
-                if (hdest && g->powerup_count < MAX_POWERUPS_ACTIVE) {
-                    int limit = powerup_spacing(g);
-                    int spawn_ok = g->dev_test || (g->option_spawn_timer >= limit);
-                    if (spawn_ok) {
-                        /* F6-01: consult cfg-injected freq table (with
-                         * fallback to hardcoded powerup_freq_table[]). */
-                        PowerupType pt = g->dev_test ? dev_next_powerup(g)
-                                                     : pick_powerup_cfg(g);
-                        /* Iter3-B: MAIN.ASM:5466-5468 — window consumed
-                         * BEFORE the frequency roll; a failed draw still
-                         * resets the counter (mov delai_random_option,Off
-                         * precedes the get_random gate). */
-                        g->option_spawn_timer = 0;
-                        if (pt < POWERUP_COUNT) {
-                            int bx = level_brick_x(hidx);
-                            int by = level_brick_y(hidx);
-                            powerup_init(&g->powerups[g->powerup_count], pt, bx, by);
-                            /* F5 P1-ASM-35: tag with destroyer's owner (ball path). */
-                            g->powerups[g->powerup_count].owner = g->balls[i].owner;
-                            g->powerup_count++;
-                        }
-                    }
-                }
-            }
-        }
-        (void)score_delta;  /* unused — kept for minimal-diff compat */
+        /* MAIN.ASM:2868  detect_colision_monster */
+        ball_vs_monsters(g, &g->balls[i]);
 
         /* Move ball forward by velocity.
          * MAIN.ASM:3250-3256  pos_x += sens_x; pos_y += sens_y */
         ball_move(&g->balls[i]);
 
-        /* Check ball lost — the ball dies at the paddle's centre line
-         * (pos_y >= 424), not at the bottom of the screen; see ball_lost().
-         * MAIN.ASM:4581  play_sound iff_lost_ball */
-        if (ball_lost(&g->balls[i])) {
-            /* No break animation here: detect_destruction (MAIN.ASM:4526+)
-             * just kills the sprite. The break_ball anim's only ASM sites are
-             * @@end_ghost (MAIN.ASM:4183-4205 / 4306-4328) — ghost on paddle. */
+        /* MAIN.ASM:4526-4583 detect_destruction.
+         * Moving down with its centre on the paddle line: the ball turns
+         * Kill, silently (4543-4545). A Kill ball moving up — it bounced off
+         * the floor at screen_y - size_y or off a monster — with its bottom
+         * still on screen plays iff_lost_ball and goes Off (4568-4583). */
+        if (!g->balls[i].kill) {
+            if (ball_lost(&g->balls[i])) g->balls[i].kill = 1;
+        } else if (!ball_lost(&g->balls[i])
+                   && g->balls[i].y + BALL_H <= SCREEN_H) {
             if (g->audio) audio_play(g->audio, SFX_BALL_LOST);
 #if defined(BRICKBLASTER_MOBILE)
             platform_vibrate(150);
 #endif
             g->balls[i].active = 0;
-            /* Tag loss owner — consumed by handle_life_lost / per-player respawn
-             * below. MAIN.ASM:4595 detect_game_over_player_1 per-player dispatch. */
+            g->balls[i].kill   = 0;
+            /* Tag loss owner — consumed by handle_life_lost.
+             * MAIN.ASM:4595 detect_game_over_player_1 per-player dispatch. */
             if (g->balls[i].owner == 1) g->p2_ball_lost_pending = 1;
             else                         g->p1_ball_lost_pending = 1;
         }
     }
-
-    /* P0-ASM-4: transparent-brick damage + scoring + powerup spawn is now
-     * handled by the multi-hit iteration loop inside the per-ball block above.
-     * The previous deferred sync loop is no longer needed since
-     * check_brick_at_point reports transparent hits in bc.hit_indices. */
-
-    /* =======================================================================
-     * STEP 3b: Monster update + ball-monster collision.
-     * MAIN.ASM:1084  call refresh_monster
-     * MAIN.ASM:3129  call detect_colision_monster
-     * ======================================================================= */
-    monster_update(g->monsters);
-
-    /* Monster-brick collision — MAIN.ASM:3097 call detect_colision_wall
-     * (described as "handled externally" in monster.h).
-     * Monsters bounce off active bricks without destroying them.
-     * Simple AABB: monsters move 1px/frame so penetration ≤ 1. */
-    for (i = 0; i < NBS_MONSTER; i++) {
-        Monster *m = &g->monsters[i];
-        if (!m->active) continue;
-        for (j = 0; j < BRICK_COUNT; j++) {
-            if (!g->bricks[j].active) continue;
-            /* Monsters bounce off EVERY live cell, transparent ones included.
-             * detect_brique reaches the level_flag test for any value that is
-             * neither absente nor invalide nor >= incassable, then does
-             *     cmp [edx.sprite_mode],monster / je @@exit   (MAIN.ASM:3993)
-             * and @@exit returns `stc` (MAIN.ASM:4063-4066) — a hit, with the
-             * `dec B [esi+ebx]` skipped so the brick takes no damage. The port
-             * used to let monsters fly through transparent bricks. */
-            int col = j % BRICK_COLS;
-            int row = j / BRICK_COLS;
-            int bx = BRICK_ORIGIN_X + col * BRICK_W;
-            int by = BRICK_ORIGIN_Y + row * BRICK_H;
-            /* AABB overlap */
-            int ox = (m->x + MONSTER_W) - bx;   /* right overlap */
-            if (ox <= 0 || (bx + BRICK_W) - m->x <= 0) continue;
-            int oy = (m->y + MONSTER_H) - by;
-            if (oy <= 0 || (by + BRICK_H) - m->y <= 0) continue;
-            int ox2 = (bx + BRICK_W) - m->x;
-            int oy2 = (by + BRICK_H) - m->y;
-            int pen_x = ox < ox2 ? ox : ox2;
-            int pen_y = oy < oy2 ? oy : oy2;
-            if (pen_x <= pen_y) {
-                m->vx = -m->vx;
-                m->x += (ox < ox2) ? -pen_x : pen_x;
-            } else {
-                m->vy = -m->vy;
-                m->y += (oy < oy2) ? -pen_y : pen_y;
-            }
-            break; /* one bounce per frame */
-        }
-    }
-
-    /* Ball-monster collision: MAIN.ASM:3174-3224  _detect_colision_monster
-     * Uses ball centre vs monster bounding box.
-     * On hit: ball bounces randomly, monster explodes, +3 pts. */
-    for (i = 0; i < g->ball_count; i++) {
-        if (!g->balls[i].active) continue;
-        for (j = 0; j < NBS_MONSTER; j++) {
-            if (!g->monsters[j].active) continue;
-            /* Centre-point vs AABB check (MAIN.ASM:3180-3199) */
-            int bcx = g->balls[i].x + BALL_W / 2;
-            int bcy = g->balls[i].y + BALL_H / 2;
-            if (bcx >= g->monsters[j].x && bcx < g->monsters[j].x + MONSTER_W &&
-                bcy >= g->monsters[j].y && bcy < g->monsters[j].y + MONSTER_H) {
-                /* Iter 2 fix #3: iron balls skip the monster bounce entirely.
-                 * MAIN.ASM:2846 sets rebond=Off when iron active; :3199-3204
-                 * skips change_direction if rebond is off.
-                 *
-                 * F1-F / F3-iter3-03: mirror the ASM 16-entry change_direction
-                 * LUT exactly.
-                 *   MAIN.ASM:3201-3204  mov eax,15; call get_random; mov
-                 *     new_direction,eax; call change_direction
-                 *   MAIN.ASM:3915-3930 change_direction branches:
-                 *     new_direction == 0       → no-op (ret via @@end)
-                 *     new_direction == 0001b=1 → inverse_sens_x
-                 *     new_direction == 0010b=2 → inverse_sens_y
-                 *     new_direction == 0101b=5 → inverse_sens_x
-                 *     new_direction == 0110b=6 → inverse_sens_y
-                 *     new_direction == 1001b=9 → inverse_sens_y
-                 *     new_direction == 1010b=10→ inverse_sens_x
-                 *     new_direction == 1101b=13→ inverse_sens_y
-                 *     new_direction == 1110b=14→ inverse_sens_x
-                 *     (all other — 3,4,7,8,11,12,15) → inverse_sens_xy
-                 * Probability breakdown (of 16):
-                 *   no-op:  1 (idx 0)
-                 *   X-flip: 4 (idx 1,5,10,14)
-                 *   Y-flip: 4 (idx 2,6,9,13)
-                 *   XY:     7 (idx 3,4,7,8,11,12,15) */
-                if (!g->balls[i].is_iron) {
-                    /* MAIN.ASM:3201-3202  mov eax,15 / call get_random —
-                     * 0..15 inclusive, 16 directions. */
-                    int r = asm_get_random(15);
-                    switch (r) {
-                        case 0:
-                            /* MAIN.ASM:3908 cmp new_direction,Off je @@end */
-                            break;
-                        case 1: case 5: case 10: case 14:
-                            /* MAIN.ASM:3915-3930 X-flip cases */
-                            ball_bounce_x(&g->balls[i]);
-                            break;
-                        case 2: case 6: case 9: case 13:
-                            /* MAIN.ASM:3917-3928 Y-flip cases */
-                            ball_bounce_y(&g->balls[i]);
-                            break;
-                        default:
-                            /* MAIN.ASM:3932 jmp inverse_sens_xy — call both */
-                            ball_bounce_x(&g->balls[i]);
-                            ball_bounce_y(&g->balls[i]);
-                            break;
-                    }
-                }
-                /* P0-ASM-2: ecx=3 via inc_score helper → 30/40/50 e/m/h.
-                 * MAIN.ASM:3210-3214 mov ebp,[edx.sprite_player]; mov ecx,3;
-                 * call inc_score — attribute to ball owner. */
-                inc_score(g, g->balls[i].owner, 3);
-                /* Destroy monster: MAIN.ASM:3219  call del_monster.
-                 * Iter 2 fix #6: ASM uses iff_del_monster → MONSTOFF.wav, not BOOM. */
-                monster_kill(&g->monsters[j]);
-                if (g->audio) audio_play(g->audio, SFX_DEL_MONSTER);
-#if defined(BRICKBLASTER_MOBILE)
-                platform_vibrate(30);
-#endif
-            }
-        }
-    }
-
-    /* Projectile-monster collision: projectiles also destroy monsters */
-    for (i = 0; i < g->proj_count; i++) {
-        if (!g->projectiles[i].active) continue;
-        int pw = g->projectiles[i].is_big ? VAISSEAU_TIR_BIG_SIZE_X : VAISSEAU_TIR_SIZE_X;
-        int ph = g->projectiles[i].is_big ? VAISSEAU_TIR_BIG_SIZE_Y : VAISSEAU_TIR_SIZE_Y;
-        int pcx = g->projectiles[i].x + pw / 2;
-        int pcy = g->projectiles[i].y;
-        for (j = 0; j < NBS_MONSTER; j++) {
-            if (!g->monsters[j].active) continue;
-            if (pcx >= g->monsters[j].x && pcx < g->monsters[j].x + MONSTER_W &&
-                pcy >= g->monsters[j].y && pcy < g->monsters[j].y + MONSTER_H) {
-                monster_kill(&g->monsters[j]);
-                /* Only the mini shoot dies here. _detect_colision_monster does
-                 *     cmp [edx.sprite_rebond],Off / je @@cont
-                 * (MAIN.ASM:3199-3200): a rebond-Off sprite — the big shoot,
-                 * MAIN.ASM:1946 — skips change_direction entirely and falls
-                 * straight into @@cont, which plays the sound, scores and
-                 * deletes the monster. Since @@shoot_off lives inside
-                 * change_direction, the big shoot is never consumed. */
-                if (!g->projectiles[i].is_big) g->projectiles[i].active = 0;
-                /* Iter 2 fix #6: iff_del_monster → MONSTOFF.wav, not BOOM. */
-                if (g->audio) audio_play(g->audio, SFX_DEL_MONSTER);
-#if defined(BRICKBLASTER_MOBILE)
-                platform_vibrate(30);
-#endif
-                /* P0-ASM-2: monster kill via projectile uses same inc_score
-                 * helper for difficulty/night scaling. MAIN.ASM:3210. */
-                inc_score(g, g->projectiles[i].owner, 3);
-                break;
-            }
-        }
-    }
+    (void)score_delta;
 
     /* Periodic auto-speedup.
      * MAIN.ASM:3387-3409  detect_inc_speed (per-ball speed counter) */
     tick_speed_counter(g);
 
     /* =======================================================================
-     * STEP 4: Projectile movement
-     * MAIN.ASM:1083  call refresh_shoot
-     * Blaster.inc:242  vaisseau_tir_speed = 1 (1 px/frame upward)
+     * STEP 4: shots — MAIN.ASM:1083 call refresh_shoot (shot_step).
      * ======================================================================= */
     for (i = 0; i < g->proj_count; i++) {
         if (!g->projectiles[i].active) continue;
-        g->projectiles[i].y -= 4;   /* Blaster.inc:242 vaisseau_tir_speed=1 but at 60fps
-                                     * 1px/frame is slower than the ball (vy≈3).
-                                     * 4px/frame matches original feel. */
-        if (g->projectiles[i].y + VAISSEAU_TIR_SIZE_Y < 0) {
-            g->projectiles[i].active = 0;
-        } else if (g->projectiles[i].active) {
-            projectile_hit_brick(g, &g->projectiles[i]);
-        }
+        shot_step(g, &g->projectiles[i]);
     }
+
+    /* =======================================================================
+     * STEP 4b: monsters — MAIN.ASM:1084 call refresh_monster, after the
+     * balls and the shots (C13): wall test, brick sweep (PLAYING only),
+     * then move_ball. See monster_update.
+     * ======================================================================= */
+    monster_update(g->monsters, g->bricks, g->state == STATE_PLAYING);
 
     /* Compact projectile array */
     j = 0;
@@ -3138,12 +3010,10 @@ void game_update(Game *g, const FrameInput *input) {
             }
             return;
         }
-        /* Compact ball array */
-        j = 0;
-        for (i = 0; i < g->ball_count; i++) {
-            if (g->balls[i].active) g->balls[j++] = g->balls[i];
-        }
-        g->ball_count = j;
+        /* No compaction: the balls are fixed sprite slots in the ASM, and
+         * demo_move_x_player_1/2 read slot 0 (ball_1) and slot 1 (ball_2)
+         * whatever their state. add_ball reuses the free slots first
+         * (spawn_extra_balls), as MAIN.ASM:1567-1583 does. */
     }
 
     /* =======================================================================

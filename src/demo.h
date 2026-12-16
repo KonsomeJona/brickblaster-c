@@ -40,10 +40,10 @@
  *   paddle.x = ball.x - paddle.w / 2
  *   Then paddle_clamp() is applied afterward to keep paddle in play area.
  *
- * Demo ball init (MAIN.ASM:2761-2771  called from @@demo / init_start_game):
- *   mov ball_1.sprite_sens_x,+3     ; vx = +3
- *   mov ball_1.sprite_sens_y,-4     ; vy = -4
- *   (already handled in main.c @@demo branch)
+ * Demo balls: init_first_ball @@demo (MAIN.ASM:2761-2771, +3/-4) is
+ * immediately overwritten by Init_Demo (MAIN.ASM:1492-1522, from
+ * rebuild_all): every one of the 20 ball sprites is switched On with a
+ * random speed and a random position (game.c init_demo_balls).
  *
  * Demo effects on game rules — deliberately almost none. The 1999 attract
  * mode is a real game: `demo_flag` is never read by FONTE.ASM (inc_score),
@@ -56,7 +56,7 @@
  *   - Magnetic balls release on contact, with no click at all
  *     (MAIN.ASM:3269-3272 / 3288-3290  cmp demo_flag,On / je @@shoot_*)
  *   - Laser auto-fires on a delay counter (MAIN.ASM:1907-1920 @@auto_shoot)
- *   - Ball lost → respawn immediately (no life decrement in demo)
+ *   - Ball lost → board restarted without a life lost (PORT DEVIATION A7)
  *   - Any input → exit demo → return to menu
  *
  * ============================================================================
@@ -73,8 +73,7 @@
  * MAIN.ASM:5131-5144  demo_move_x_player_1:
  *   paddle.x = ball.x - paddle.w / 2
  *
- * Uses ball 0 (the primary ball). If no active ball, no-op.
- * After setting paddle.x, clamps to play area boundaries.
+ * Uses sprite slot 0 (ball_1) whatever its state, then clamps.
  * MOUSE.ASM:55-68  paddle clamp applied after every move.
  */
 void demo_update_paddle(Game *g);
@@ -94,9 +93,8 @@ void demo_update_paddle(Game *g);
 int demo_check_activate(Game *g);
 
 /*
- * demo_handle_ball_lost — in demo mode, respawn ball instead of losing a life.
- *
- * Ball lost → reinit ball on paddle at the fixed demo velocity.
+ * demo_handle_ball_lost — in demo mode, restart the board (game_spawn_ball,
+ * i.e. init_demo) instead of losing a life.
  *
  * Skipping the life decrement is a PORT DEVIATION, not fidelity.
  * MAIN.ASM:1088 calls detect_game_over_player_1 unconditionally on every
@@ -104,27 +102,13 @@ int demo_check_activate(Game *g);
  * (MAIN.ASM:4666-4712) carries no demo_flag or computer_flag guard anywhere.
  * The 1999 attract mode really does run out of balls and reach GAME_OVER,
  * from which NEW_PLAY restarts it. Respawning keeps the attract loop simple.
- *
- * MAIN.ASM:2763-2764  sprite_sens_x=+3, sprite_sens_y=-4 (fixed demo velocity)
  */
 void demo_handle_ball_lost(Game *g);
 
 /*
- * demo_ai_player_2 — synthesise P2 input for computer-controlled P2.
- *
- * Called from main.c each frame (after frame_input_poll_p2) when
- * state.control_p2 == 0 and nbs_player > 1. Writes synthetic values into
- * the shared FrameInput (p2_left / p2_right / p2_stick_x / p2_fire) so
- * game.c's existing P2 input pipeline moves paddle_2 and fires lasers
- * / launches magnetic balls without any new branches in game.c.
- *
- * MAIN.ASM:5131-5144  demo_move_x_player_1 (implicit P2 twin at cursor_2).
- *
- * Behaviour:
- *   - Prefer a ball owned by P2 (ball.owner == 1); fallback to any active ball.
- *   - Steer paddle_2 toward tracked ball.x with a small deadzone to avoid jitter.
- *   - If paddle_2 has a magnetic ball attached, fire after a short delay.
- *   - If paddle_2.has_gun, fire lasers opportunistically.
+ * demo_move_x_player_2 — MAIN.ASM:5148-5166. Player 2 in the 2-player
+ * attract demo or against the computer: cursor_2 snaps under ball_2
+ * (sprite slot 1) every frame in PLAYING. Returns 1 when P2's own input
+ * must be ignored this frame.
  */
-/* FrameInput typedef comes via game.h → input_frame.h */
-void demo_ai_player_2(const Game *g, FrameInput *out);
+int demo_move_x_player_2(Game *g);

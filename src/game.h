@@ -271,6 +271,11 @@ typedef struct {
      * ------------------------------------------------------------------- */
     int          demo_active;   /* demo_flag: 1 = demo/attract mode running */
     int          demo_timer;    /* demo_counter: counts down from DELAI_DEMO (800) */
+    int          computer_p2;   /* computer_flag: player 2 is the computer (menu
+                                 * control_2 == COMPUTER, MAIN.ASM:110-116). Set by
+                                 * the caller after game_init. */
+    int          auto_shoot_1;  /* delai_auto_shoot_player_1/2 (DRAW.ASM:155-156,  */
+    int          auto_shoot_2;  /* MAIN.ASM:1918-1920 / 2127-2129)                 */
 
     /* -------------------------------------------------------------------
      * Speed increase timer (per-game, not per-ball)
