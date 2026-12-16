@@ -529,8 +529,25 @@ static void t_c4_iron_ball_is_teleported(void) {
     put_brick(&g, 12, 5, 0x18, 0);        /* teleporteuse, cell x 272-303, y 192-207 */
     lone_ball(&g, 300, 200, 0, -3, 1);
     game_update(&g, &fi);
-    /* not teleported: straight on to (300, 197) */
-    CHECK(!(g.balls[0].x == 300 && g.balls[0].y == 197));
+    /* Teleporte_ball (MAIN.ASM:1533-1542): x = bord_x+100 + get_random(
+     * limite_x-bord_x-200) = 212 + [0..216], y = bord_y+100 + get_random(
+     * limite_y-bord_y-200) = 100 + [0..216] (get_random is inclusive,
+     * MAIN.ASM:5119-5123), then move_ball adds sens_y = -3 (rebond Off). */
+    int bx = g.balls[0].x, by = g.balls[0].y + 3;
+    CHECK(bx >= 212 && bx <= 428);
+    CHECK(by >= 100 && by <= 316);
+    /* Test_Random_Pos on the 4 corners (MAIN.ASM:1544-1560): none of them
+     * on the teleporter cell x 272-303, y 192-207 — so neither a ball that
+     * flew straight on (300,197) nor one frozen in place (300,200) passes. */
+    {
+        int cx[4] = { bx, bx + 9, bx, bx + 9 };
+        int cy[4] = { by, by, by + 9, by + 9 };
+        int k, on_cell = 0;
+        for (k = 0; k < 4; k++)
+            if (cx[k] >= 272 && cx[k] <= 303 && cy[k] >= 192 && cy[k] <= 207)
+                on_cell = 1;
+        CHECK(!on_cell);
+    }
 }
 
 static void t_c5_iron_ball_arms_the_reflet(void) {
@@ -588,6 +605,23 @@ static void t_c9_mini_shot_uses_its_corners(void) {
     int k;
     for (k = 0; k < 3; k++) game_update(&g, &fi);
     CHECK(g.bricks[cell(12, 4)].active == 0);
+}
+
+static void t_c9_big_shot_dying_on_the_wall_still_sweeps(void) {
+    begin("C9 a shot switched Off by the top wall still sweeps the bricks (MAIN.ASM:2909-2914, 3532-3535)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input();
+    clear_grid(&g);
+    lone_ball(&g, 140, 300, 0, -3, 0);
+    put_brick(&g, 0, 5, 0x25, 5);         /* row 0, x 272-303, y 0-15 */
+    add_shot(&g, 276, 8, 1);              /* gros tir 8x42, rebond Off */
+    game_update(&g, &fi);                 /* y 8: 8-4 = 4 > bord_y, sweep hits row 0 */
+    CHECK(g.bricks[cell(0, 5)].hp == 4);
+    /* y 4: 4-4 = 0 <= bord_y → @@shoot_off, but Refresh_Shoot still calls
+     * detect_colision_brique, which never looks at sprite_status. */
+    game_update(&g, &fi);
+    CHECK(g.bricks[cell(0, 5)].hp == 3);
+    CHECK(g.proj_count == 0 || g.projectiles[0].active == 0);
 }
 
 static void t_c10_shot_arms_the_reflet(void) {
@@ -807,6 +841,7 @@ int main(void) {
     t_c6_no_freeze_after_teleport();
     t_c7_teleporter_does_not_eat_other_bricks();
     t_c9_mini_shot_uses_its_corners();
+    t_c9_big_shot_dying_on_the_wall_still_sweeps();
     t_c10_shot_arms_the_reflet();
     t_c11_ship_materialises_at_board_start();
     t_c12_serve_on_held_button();

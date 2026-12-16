@@ -495,6 +495,10 @@ static void detect_new_life(Game *g) {
         *thr += bonus_extra_life_of(g);
         inc_score(g, p, 8);
         g->pickup_text_type  = POWERUP_NEW_LIFE;      /* same text as the option */
+        /* Deviation (README, GPL §5 notice): the ASM prints the text without
+         * arming current_option_count, so it stays until the next print or
+         * print_off (MAIN.ASM:6304-6316); the port clears it after 100
+         * frames like an option's text. */
         g->pickup_text_timer = DELAI_OPTION - DELAI_INFO;
         if (g->audio) audio_play(g->audio, SFX_NEW_LIFE);
         (*lives)++;
@@ -2055,14 +2059,16 @@ static void shot_step(Game *g, Projectile *p)
 
     /* MAIN.ASM:3500-3528 detect_colision_wall, shot → @@shoot_off.
      * x: min bord_x, max limite_x - size_x; y: min bord_y (unsigned jbe:
-     * pos_y - 4 <= 0, or negative). */
+     * pos_y - 4 <= 0, or negative). @@shoot_off (MAIN.ASM:3532-3535) only
+     * sets the status Off: Refresh_Shoot still calls detect_colision_brique
+     * and detect_colision_monster this frame (MAIN.ASM:2911-2914), and
+     * neither reads sprite_status — a big shot dying at the top still hits
+     * the bricks its sweep crosses. */
     {
         int nx = p->x, ny = p->y - SHOT_SPEED_Y;
         if (nx >= PLAY_X2 - sw || nx <= PLAY_X1 ||
-            ny >= SCREEN_H - sh || ny <= PLAY_Y1) {
+            ny >= SCREEN_H - sh || ny <= PLAY_Y1)
             p->active = 0;
-            return;
-        }
     }
 
     if (g->state == STATE_PLAYING) {

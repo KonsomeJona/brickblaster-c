@@ -373,6 +373,13 @@ section 5, the following prominent modifications were made in 2026:
   fresh press, not while the button is held as in 1999 (`read_click`,
   `MOUSE.ASM:437-465`), because a finger held on the screen to drag the
   paddle would otherwise serve at once. Desktop builds keep the 1999 rule.
+- The "new life" text shown when the score earns a bonus life is erased
+  after 100 frames, like an option's text. In 1999 it was printed without
+  arming the option countdown (`detect_new_life_player_1`,
+  `MAIN.ASM:6450-6472`), so it stayed on screen until the next `print`
+  or `print_off`: the next option's text, a running option countdown
+  reaching `DELAI_INFO` (`MAIN.ASM:6304-6316`), a pause
+  (`MAIN.ASM:1274`) or the next serve (`MAIN.ASM:5293`).
 - Optional compile-time additions (both OFF for vanilla builds):
   - `TAKOHI_BRANDING` — publisher splash slide at end of intro.
   - `GIF_RECORDER` — F12 in-game GIF capture for demo recording.
