@@ -18,7 +18,6 @@
 #endif
 
 typedef enum {
-    STATE_INTRO = 0,
     STATE_TITLE = 1,
     STATE_READY_TO_PLAY = 2,
     STATE_PLAYING = 3,

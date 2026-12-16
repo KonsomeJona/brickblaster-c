@@ -116,8 +116,9 @@ static void editor_save(EditorState *ed) {
     }
     /* Ensure file is exactly 31200 bytes. Load existing or start from an
      * EMPTY world: unused level blocks are 0xFF, and search_level_number
-     * (MAIN.ASM:5025-5041) stops at the first one — a zero-filled file would
-     * count 80 levels. A short or unreadable file is not spliced into. */
+     * (MAIN.ASM:5025-5041) stops at the first one; a file without any 0xFF
+     * block makes it jump to Error_File (MAIN.ASM:5039). A short or
+     * unreadable file is not spliced into. */
     unsigned char *buf = (unsigned char *)malloc(31200);
     if (!buf) return;
     memset(buf, 0xFF, 31200);
