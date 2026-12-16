@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(brickblaster VERSION 0.2.3 LANGUAGES C)
+project(brickblaster VERSION 0.3.0 LANGUAGES C)
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 add_compile_definitions(BRICKBLASTER_VERSION="${PROJECT_VERSION}")
@@ -141,6 +141,7 @@ if(EMSCRIPTEN)
         # mounts it and loads it before main() runs.
         "-lidbfs.js"
         "SHELL:--pre-js ${CMAKE_SOURCE_DIR}/web/idbfs-pre.js"
+        # The in-game editor's copies (custom.lv?) live in the same /save.
     )
 endif()
 
