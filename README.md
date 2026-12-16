@@ -382,7 +382,9 @@ as two repositories:
 - [gif-h](https://github.com/charlietangora/gif-h) — public domain
 
 A huge thanks to **Marc Radermacher** ([edromel.com](https://www.edromel.com))
-for kindly allowing the original sources to be preserved and to
+for kindly allowing the original sources to be preserved, and for his
+written permission (2024-11-21) to remake the game as a modern version
+(see [PROVENANCE.md §6b](PROVENANCE.md)), and to
 **david4599** for the archive that made this port possible.
 
 ## License

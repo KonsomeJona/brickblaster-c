@@ -292,6 +292,33 @@ coder's demoscene handle is inside the released game data.
   (2024-03-10) but "entrusted" is this README's paraphrase, not an
   upstream quote.
 
+## 6b. Written permission from the author (found 2026-12-16)
+
+On 2024-11-21 (09:15 UTC), in reply to a request from the port's author
+to "recréer une version moderne" of the game from the original sources,
+Marc Radermacher wrote, by email from his edromel.com address:
+
+> « Pas de souci, pour refaire une version moderne sur UNITY. Il faut
+> juste me créditer et mettre un lien vers mon site web en retour. »
+>
+> ("No problem for remaking a modern version on Unity. You just need to
+> credit me and link back to my website.")
+
+In the same message he pointed to `david4599/BrickBlaster` and
+`david4599/BrickBlaster-EOS-Archive` as the place where he had placed the
+sources earlier in 2024. In a 2020 email he had already confirmed being
+the author of Brick Blaster and holding its sources. The email is kept by
+the port's author and can be shown on request; his postal address and
+phone number from the signature are deliberately not reproduced here.
+
+The two conditions are met by this repository: credit in the
+[README Credits section](README.md#credits) and a link to
+<https://www.edromel.com>. The permission names Unity; this C/raylib port
+is the same "modern version" project carried out with another engine.
+This answers open question 2 below for the port; questions 1 and 3–7
+(scope of the GPL on the assets, rights of the other 1999 authors and of
+the publisher) remain open.
+
 ## 7. Open questions
 
 Unanswered as of 2026-08-16. Phrased so they can be sent verbatim to
@@ -302,7 +329,7 @@ david4599 (and, where relevant, relayed to Marc Radermacher).
    (`*.GIF`), palettes (`*.pal`), music (`*.mod`), sound samples
    (`*.IFF`), FLC videos, level files (`.lv0/.lv1/.lv2`), and the text
    of `Blaster*.cfg` — or only the code?
-2. Is there a written statement from Marc Radermacher (email, letter)
+2. *(Answered for this port — see §6b.)* Is there a written statement from Marc Radermacher (email, letter)
    recording what he authorized in 2024, and can it be published in or
    referenced from the repositories?
 3. Did Marc Radermacher hold the rights needed to license the whole work,
