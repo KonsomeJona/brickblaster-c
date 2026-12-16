@@ -360,6 +360,19 @@ section 5, the following prominent modifications were made in 2026:
   0, a difficulty whose 24 `Freq_Option_*` are all 0) fall back to the
   compiled defaults instead of reproducing the 1999 behaviour (an option
   or a bonus life on every frame, or an endless loop in `random_options`).
+- Attract demo: losing every ball restarts the board (20 balls again,
+  `Init_Demo`) without charging a life, where the 1999 demo really loses
+  lives and ends on GAME OVER (`MAIN.ASM:1088`, `4666-4712`); and a ghost
+  ball is not counted as in play during the demo, so a ghost stuck in the
+  bottom strip cannot freeze it (`count_balls_in_play`, `MAIN.ASM:4601-4622`).
+- The ship's teleport sequence at the start of a board (`telepod_ship_on`,
+  `MAIN.ASM:4716-4748`) is drawn over the paddle without pausing the game,
+  and the matching sequence at the end of a level (`telepod_ship_off`,
+  `MAIN.ASM:938`) is not shown.
+- Web and Android: serving the ball and releasing the magnet happen on a
+  fresh press, not while the button is held as in 1999 (`read_click`,
+  `MOUSE.ASM:437-465`), because a finger held on the screen to drag the
+  paddle would otherwise serve at once. Desktop builds keep the 1999 rule.
 - Optional compile-time additions (both OFF for vanilla builds):
   - `TAKOHI_BRANDING` — publisher splash slide at end of intro.
   - `GIF_RECORDER` — F12 in-game GIF capture for demo recording.
