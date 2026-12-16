@@ -113,206 +113,94 @@ static void build_trajectory_axis(int depart_fp, int dest_fp, int n, int out[])
     }
 }
 
-/* --------------------------------------------------------------------------
- * check_brick_at_point
+/* detect_brique (MAIN.ASM:3947-4111) for one sweep point.
  *
- * MAIN.ASM:3947-4078  detect_brique:
- *   - Skip if x >= limite_x or y >= limite_y  (MAIN.ASM:3951-3954)
- *   - Convert pixel → grid: col = (x-bord_x)>>5, row = (y-bord_y)>>4
- *     (MAIN.ASM:3958-3970  sub ebx,bord_x; shr ebx,5; sub eax,bord_y; shr eax,4)
- *   - index = row*nbs_brique_x + col
- *   - Read level_tbl byte
- *   - absente  → no hit (clc, ret)
- *   - invalide → no hit (clc, ret)
- *   - >= incassable → hit (stc, ret) — MAIN.ASM:3981  cmp al,incassable; jae @@collision
- *   - Out-of-bounds → no hit
- *   - level_flag check → skip if already hit this frame
+ * Order of the ASM tests, kept as is:
+ *   1. limite_x / limite_y (3951-3954) — unsigned, so negatives miss too;
+ *   2. grid cell (3958-3973), absente / invalide → clc (3977-3980);
+ *   3. >= incassable → @@collision (3981-3982) BEFORE the bounds and
+ *      level_flag tests: an incassable or teleporter cell is reported at
+ *      EVERY point that lands on it. @@collision: a monster just gets stc
+ *      (4049-4050); a teleporter calls teleporte_ball + iff_telepod
+ *      (4052-4053, 4068-4074, run by the caller); an incassable plays
+ *      iff_incassable and arms the reflet unless it is already reflecting
+ *      (4055-4061). stc in every case — rebond only matters to the sweep;
+ *   4. index bounds, level_flag (3983-3991): normal / transparent cells
+ *      are hit once per sweep;
+ *   5. monster → stc, no damage (3993-3994);
+ *   6. dec HP (3996). Destroyed: inc_score + random_options + iff_normale
+ *      (run by the caller), then clc for a transparent brick, stc otherwise
+ *      (4022-4046). Still standing: @@redraw_brique, iff_multi, stc (4108-4111).
  *
- * Returns 1 if this point hits a collidable surface, 0 otherwise.
- * Sets *out_index to grid index when returning 1.
- *
- * Iron ball rule: is_iron passes through BRICK_NORMAL but bounces INCASSABLE.
- * Transparent bricks: BRICK_TRANSPARENT — no collision at all.
- *
- * level_flag[]: one byte per grid cell; 1 = already processed this frame.
- * -------------------------------------------------------------------------- */
-/* P0-ASM-4 fix: `check_brick_at_point` now mirrors MAIN.ASM:3996
- * `dec B [esi+ebx]` precisely — HP is decremented EACH time a corner lands
- * on a non-transparent non-indestructible brick cell. Previously the C
- * port only decremented once after the loop ended, so multi-corner hits
- * within a single frame were silently lost.
- *
- * Returns 1 if the point hit a bounceable surface (for new_direction
- * encoding). Applies brick damage in-line when applicable and sets
- * *out_destroyed to 1 iff this specific hit destroyed the brick. */
+ * Returns 1 for stc (contributes to new_direction), 0 for clc. */
+static void record_hit(BrickCollision *r, int index, int destroyed, int type)
+{
+    if (r->hit_count >= MAX_BRICK_HITS_PER_FRAME) return;
+    r->hit_indices[r->hit_count]    = index;
+    r->destroyed_flag[r->hit_count] = destroyed;
+    r->hit_type[r->hit_count]       = type;
+    r->hit_count++;
+}
+
 static int check_brick_at_point(
     int x, int y,
     Brick *bricks, int brick_count,
     unsigned char *level_flag,
-    int is_iron,
-    int ball_owner,
-    int *out_index,
-    int *out_destroyed)
+    SweepMode mode,
+    int owner,
+    BrickCollision *result,
+    int *out_index)
 {
     int col, row, index;
+    Brick *b;
 
-    if (out_destroyed) *out_destroyed = 0;
+    *out_index = -1;
 
-    /* MAIN.ASM:3951-3954  out-of-play-area check:
-     *   cmp ebx,limite_x; jae @@end  (limite_x=528)
-     *   cmp eax,limite_y; jae @@end  (limite_y=416)
-     * Note: limite_y = 416 = limite_x - bord_x = 528 - 112 = play width.
-     * The ASM uses this value for the Y check (reusing the width constant).
-     * This means bricks at y >= 416 (rows 26-29) are never collided — exact ASM. */
-    if (x < PLAY_X1 || x >= PLAY_X2) return 0;
-    if (y < PLAY_Y1 || y >= PLAY_W) return 0;  /* MAIN.ASM:3953  cmp eax,limite_y (416=PLAY_W) */
+    /* MAIN.ASM:3951-3954  cmp ebx,limite_x / jae ; cmp eax,limite_y / jae
+     * (unsigned: a negative coordinate is huge and misses too). */
+    if ((unsigned)x >= (unsigned)PLAY_X2) return 0;
+    if ((unsigned)y >= (unsigned)PLAY_W)  return 0;
 
-    /* MAIN.ASM:3958-3962  col = (x - bord_x) >> 5 (shr ebx,5 = div 32)
-     *   if negative after subtraction → clamp to 0 */
-    col = x - PLAY_X1;
-    if (col < 0) col = 0;
-    col >>= 5; /* div BRICK_W (32) */
+    /* MAIN.ASM:3958-3973  clamp negative offsets to 0, then shr 5 / shr 4 */
+    col = x - PLAY_X1; if (col < 0) col = 0; col >>= 5;
+    row = y - PLAY_Y1; if (row < 0) row = 0; row >>= 4;
+    index = row * BRICK_COLS + col;
+    if (index < 0 || index >= brick_count) return 0;   /* memory guard */
 
-    /* MAIN.ASM:3965-3970  row = (y - bord_y) >> 4 (shr eax,4 = div 16) */
-    row = y - PLAY_Y1;
-    if (row < 0) row = 0;
-    row >>= 4; /* div BRICK_H (16) */
+    b = &bricks[index];
+    /* MAIN.ASM:3977-3980  absente / invalide → clc */
+    if (!b->active || b->raw == INVALIDE || b->raw == ABSENTE) return 0;
 
-    index = row * BRICK_COLS + col; /* MAIN.ASM:3972-3973  imul eax,nbs_brique_x; add ebx,eax */
-
-    /* MAIN.ASM:3983-3986  bounds check */
-    if (index < 0 || index >= brick_count) return 0;
-
-    /* MAIN.ASM:3988-3991  level_flag — skip if already hit this frame */
-    if (level_flag[index]) return 0;
-
-    {
-        Brick *b = &bricks[index];
-
-        /* MAIN.ASM:3977-3980  absente/invalide → no collision */
-        if (!b->active) return 0;
-        if (b->raw == INVALIDE) return 0;
-        if (b->raw == ABSENTE)  return 0;
-
-        /* Transparent brick: ball passes through (no bounce) but brick
-         * takes damage.
-         * MAIN.ASM:3996  dec B [esi+ebx] — HP decremented BEFORE transparent check.
-         * MAIN.ASM:4035-4042 is the TRANSPARENT branch of the destruction path only.
-     * A transparent brick that SURVIVES its hit leaves through @@redraw_brique
-     * and returns `stc` (MAIN.ASM:4110) — a bounce. The port never bounces on
-     * transparent cells. Harmless with the shipped data: all three .lv files
-     * contain zero multi-hit transparent bricks, and the editor's F4 writes
-     * transparente+001b, i.e. 1 HP (EDITOR.ASM:253). Recorded because the
-     * citation used to describe the opposite of the ASM it points at. */
-        if (b->type == BRICK_TRANSPARENT) {
-            level_flag[index] = 1;
-            {
-                int d = brick_hit(b, 1);  /* MAIN.ASM:3996  dec HP */
-                if (out_destroyed) *out_destroyed = d;
-            }
-            b->last_hit_owner = ball_owner;  /* MAIN.ASM:4024 sprite_player */
-            *out_index = index;
-            return 0;  /* no bounce — ball passes through */
-        }
-
-        /* Iron ball passes through normal bricks (no bounce) but still
-         * destroys them. Handled specially in collision_bricks loop. */
-        if (is_iron && b->type == BRICK_NORMAL) return 0;
-
-        /* Iron ball also passes through indestructible bricks without
-         * bouncing. MAIN.ASM:2846 sets `sprite_rebond,Off` on the ball
-         * when option_iron_ball is active, which makes the bounce block
-         * at MAIN.ASM:3862-3864 (`cmp sprite_rebond,Off; je @@cont`)
-         * skip the direction-flip. Result: the iron ball travels straight
-         * through every non-destroyable brick it would normally bounce
-         * off. Previously our port only handled the NORMAL case, so iron
-         * balls were bouncing off incassable walls — reported upstream by
-         * david4599 (2026-04-21). */
-        if (is_iron && b->type == BRICK_INDESTRUCTIBLE) {
-            /* Still a HIT for sound and reflet: @@collision plays
-             * iff_incassable and arms the reflet frames unconditionally
-             * (MAIN.ASM:4048-4062), and only the bounce is gated on rebond.
-             * Reporting the index lets the caller do both while we return 0
-             * for "no direction change". */
-            *out_index = index;
-            return 0;
-        }
-
-        /* Same for the teleporter. `cmp [edx.sprite_rebond],Off / je @@cont`
-         * (MAIN.ASM:3863-3864) is type-blind: an iron ball never contributes
-         * to new_direction for ANY cell. The teleport itself still happens —
-         * @@teleportation (MAIN.ASM:4068-4074) calls teleporte_ball and returns
-         * `stc` on its own path, independent of the bounce decision. The port
-         * guarded only NORMAL and INDESTRUCTIBLE, so an iron ball bounced off
-         * a teleporter before being warped. */
-        if (is_iron && b->type == BRICK_TELEPORTER) {
-            *out_index = index;
-            return 0;
-        }
-
-        /* Mark as hit this frame */
-        level_flag[index] = 1; /* MAIN.ASM:3991  mov B [edi+ebx],On */
-
-        /* P0-ASM-4: apply damage AT THE POINT of the hit, per
-         * MAIN.ASM:3996 `dec B [esi+ebx]`. Indestructible/teleporter are
-         * filtered inside brick_hit (always returns 0). */
-        if (b->type == BRICK_NORMAL) {
-            int d = brick_hit(b, 1);
-            if (out_destroyed) *out_destroyed = d;
-            b->last_hit_owner = ball_owner;
-        } else if (b->type == BRICK_INDESTRUCTIBLE) {
-            /* MAIN.ASM:4058-4061 — on ball impact, jump the sprite to
-             * brique_reflet_o + next_reflet*nbs_reflet (fully-on reflet
-             * state). Animation then decays one notch per frame back to
-             * brique_beton_o. We collapse the 5 reflet sub-frames into
-             * a single "reflet active" bit via reflet_timer; draw.c
-             * picks SR_BRICK_REFLET while timer > 0. */
-            b->reflet_timer = NBS_REFLET;
-        }
-
+    /* MAIN.ASM:3981-3982  cmp al,incassable / jae @@collision */
+    if (b->type == BRICK_INDESTRUCTIBLE || b->type == BRICK_TELEPORTER) {
         *out_index = index;
+        if (mode == SWEEP_MONSTER) return 1;            /* MAIN.ASM:4049-4050 */
+        if (b->type == BRICK_INDESTRUCTIBLE && b->reflet_timer == 0)
+            b->reflet_timer = NBS_REFLET;               /* MAIN.ASM:4057-4061 */
+        record_hit(result, index, 0, b->type);
         return 1;
     }
-}
 
-/* --------------------------------------------------------------------------
- * Iron ball: destroy a normal brick at the given corner pixel without bounce.
- * MAIN.ASM:4032-4055  iron ball detect_brique decrements HP but skips bounce.
- *
- * P0-ASM-4: each corner independently damages its own brick.
- * -------------------------------------------------------------------------- */
-static void iron_destroy_at(int cx, int cy,
-                            Brick *bricks, int brick_count,
-                            unsigned char *level_flag,
-                            int ball_owner,
-                            BrickCollision *result)
-{
-    int col, row, ii;
-    if (cx < PLAY_X1 || cx >= PLAY_X2 || cy < PLAY_Y1 || cy >= PLAY_W) return;
-    col = (cx - PLAY_X1) >> 5;
-    row = (cy - PLAY_Y1) >> 4;
-    ii  = row * BRICK_COLS + col;
-    if (ii < 0 || ii >= brick_count) return;
-    if (!bricks[ii].active || bricks[ii].type != BRICK_NORMAL || level_flag[ii]) return;
-    level_flag[ii] = 1;
+    /* MAIN.ASM:3988-3991  level_flag — once per cell per sweep */
+    if (level_flag[index]) return 0;
+    level_flag[index] = 1;
+    *out_index = index;
+
+    /* MAIN.ASM:3993-3994  cmp [edx.sprite_mode],monster / je @@exit */
+    if (mode == SWEEP_MONSTER) return 1;
+
     {
-        int d = brick_hit(&bricks[ii], 1);
-        bricks[ii].last_hit_owner = ball_owner;
-        if (!result->hit) {
-            result->hit = 1;
-            result->brick_index = ii;
-            result->destroyed = d;
-        }
-        if (result->hit_count < MAX_BRICK_HITS_PER_FRAME) {
-            result->hit_indices[result->hit_count]    = ii;
-            result->destroyed_flag[result->hit_count] = d;
-            result->hit_count++;
-        }
+        int type = b->type;
+        int d = brick_hit(b, 1);                        /* MAIN.ASM:3996 */
+        b->last_hit_owner = owner;                      /* sprite_player */
+        record_hit(result, index, d, type);
+        if (d && type == BRICK_TRANSPARENT) return 0;   /* MAIN.ASM:4035-4046 clc */
+        return 1;                                       /* 4044-4046 / 4110-4111 stc */
     }
 }
 
 /* --------------------------------------------------------------------------
- * collision_bricks
+ * collision_sweep
  *
  * MAIN.ASM:3831-3888  detect_colision_brique
  *
@@ -321,25 +209,18 @@ static void iron_destroy_at(int cx, int cy,
  *   capped at MAX_SUBSTEPS (18)   MAIN.ASM:3590-3596
  *
  * Step 2: calc_coordonnee_de_depart  MAIN.ASM:3601-3705
- *   Select two leading corners based on velocity quadrant:
  *   mode_bits = (vx<0 ? 1:0) | (vy<0 ? 2:0)
- *   mode1 (bits==00 or bits==11 — same-sign diagonal):
- *     corner1 = top-right: (pos_x+ball_w, pos_y)     depart_x1/y1
- *     corner2 = bot-left:  (pos_x, pos_y+ball_h)     depart_x2/y2
- *   mode2 (bits==01 or bits==10 — cross-sign):
- *     corner1 = top-left:  (pos_x, pos_y)
- *     corner2 = bot-right: (pos_x+ball_w, pos_y+ball_h)
- *   Destinations = start + velocity (same logic, +sens_x/y added)
+ *   mode1 (bits 00 or 11): corner1 = top-right, corner2 = bottom-left
+ *   mode2 (bits 01 or 10): corner1 = top-left,  corner2 = bottom-right
+ *   The far corners are pos + sprite_size (one past the last pixel).
+ *   Destinations = start + velocity.
  *
  * Step 3: create_table_de_trajectoire_axe_x / _y  MAIN.ASM:3708-3803
- *   Build interpolated pixel positions (see build_trajectory_axis above).
- *
- * Step 4/5: Loop, check both corners, accumulate corner_hit_bits + new_direction
- *   MAIN.ASM:3845-3883
- *
+ * Step 4/5: both corners at each point, new_direction  MAIN.ASM:3845-3883
  * Step 6: change_direction via lookup table  MAIN.ASM:3905-3932
  * -------------------------------------------------------------------------- */
-BrickCollision collision_bricks(Ball *ball, Brick *bricks, int brick_count)
+BrickCollision collision_sweep(Ball *ball, int bsw, int bsh, int rebond,
+                               SweepMode mode, Brick *bricks, int brick_count)
 {
     BrickCollision result;
     int n;
@@ -352,63 +233,45 @@ BrickCollision collision_bricks(Ball *ball, Brick *bricks, int brick_count)
     int vel_sign_bits;
     int new_direction;
     int i;
-    int px, py, bsw, bsh;
+    int px, py;
 
     memset(&result, 0, sizeof(result));
-    result.hit         = 0;
     result.brick_index = -1;
     result.face        = FACE_NONE;
-    result.destroyed   = 0;
-    result.hit_count   = 0;
 
     if (!ball->active || ball->is_magnetic) return result;
 
     /* ---- Step 1: calc_nbs_iteration_max  MAIN.ASM:3570-3597 ---- */
     {
-        int ax = iabs(ball->vx);  /* MAIN.ASM:3573-3576  abs(sprite_sens_x) */
-        int ay = iabs(ball->vy);  /* MAIN.ASM:3578-3581  abs(sprite_sens_y) */
-        n = (ax >= ay ? ax : ay); /* MAIN.ASM:3583-3585  cmp eax,ebx; jae @@ok3; mov eax,ebx */
-        n += 1;                   /* MAIN.ASM:3587-3588  mov nbs_iteration_max,eax; inc */
-        if (n > MAX_SUBSTEPS)     /* MAIN.ASM:3590-3596  cmp; ja @@break */
-            n = MAX_SUBSTEPS;
-        if (n <= 0) return result; /* MAIN.ASM:3835-3836  or eax,eax; jz @@end */
+        int ax = iabs(ball->vx);
+        int ay = iabs(ball->vy);
+        n = (ax >= ay ? ax : ay);
+        n += 1;
+        if (n > MAX_SUBSTEPS) n = MAX_SUBSTEPS;
+        if (n <= 0) return result;
     }
 
     /* ---- Step 2: calc_coordonnee_de_depart  MAIN.ASM:3601-3705 ---- */
-    px  = ball->x;
-    py  = ball->y;
-    bsw = BALL_W;  /* Blaster.inc:334  ball_size = 9 */
-    bsh = BALL_H;
-
-    /* MAIN.ASM:3606-3615  mode_bits: bit0=(vx<0), bit1=(vy<0) */
+    px = ball->x;
+    py = ball->y;
     mode_bits  = (ball->vx < 0) ? 1 : 0;
     mode_bits |= (ball->vy < 0) ? 2 : 0;
 
     if (mode_bits == 0 || mode_bits == 3) {
-        /* mode1: same-sign diagonal (both positive or both negative)
-         * MAIN.ASM:3616-3619  cmp ebx,00b je @@mode1; cmp ebx,11b je @@mode1
-         * Then @@mode1 at MAIN.ASM:3663: */
-        /* corner1 = top-right  MAIN.ASM:3664-3667 */
-        depart_x1 = (px + bsw) << 16;
+        depart_x1 = (px + bsw) << 16;           /* MAIN.ASM:3664-3667 top-right */
         depart_y1 = py         << 16;
-        /* corner2 = bot-left   MAIN.ASM:3673-3680 */
-        depart_x2 = px         << 16;
+        depart_x2 = px         << 16;           /* MAIN.ASM:3673-3680 bottom-left */
         depart_y2 = (py + bsh) << 16;
-        /* destinations          MAIN.ASM:3683-3703 */
-        dest_x1 = (px + bsw + ball->vx) << 16;
+        dest_x1 = (px + bsw + ball->vx) << 16;  /* MAIN.ASM:3683-3703 */
         dest_y1 = (py        + ball->vy) << 16;
         dest_x2 = (px        + ball->vx) << 16;
         dest_y2 = (py + bsh  + ball->vy) << 16;
     } else {
-        /* mode2: cross-sign diagonal  @@mode2 at MAIN.ASM:3620 */
-        /* corner1 = top-left  MAIN.ASM:3621-3624 */
-        depart_x1 = px         << 16;
+        depart_x1 = px         << 16;           /* MAIN.ASM:3621-3624 top-left */
         depart_y1 = py         << 16;
-        /* corner2 = bot-right MAIN.ASM:3629-3636 */
-        depart_x2 = (px + bsw) << 16;
+        depart_x2 = (px + bsw) << 16;           /* MAIN.ASM:3629-3636 bottom-right */
         depart_y2 = (py + bsh) << 16;
-        /* destinations        MAIN.ASM:3640-3660 */
-        dest_x1 = (px        + ball->vx) << 16;
+        dest_x1 = (px        + ball->vx) << 16; /* MAIN.ASM:3640-3660 */
         dest_y1 = (py        + ball->vy) << 16;
         dest_x2 = (px + bsw  + ball->vx) << 16;
         dest_y2 = (py + bsh  + ball->vy) << 16;
@@ -421,91 +284,54 @@ BrickCollision collision_bricks(Ball *ball, Brick *bricks, int brick_count)
     build_trajectory_axis(depart_y2, dest_y2, n, table_y2);
 
     /* ---- Step 4 & 5: collision loop  MAIN.ASM:3842-3883 ---- */
-    memset(level_flag, 0, sizeof(level_flag)); /* MAIN.ASM:3887  call clear_level_flag */
+    memset(level_flag, 0, sizeof(level_flag)); /* MAIN.ASM:3887  clear_level_flag */
 
-    /* Velocity sign bits for new_direction encoding  MAIN.ASM:3869-3876 */
-    vel_sign_bits  = (ball->vx < 0) ? 1 : 0;  /* MAIN.ASM:3870-3871  cmp [sprite_sens_x],0; jns @@ok5 */
-    vel_sign_bits |= (ball->vy < 0) ? 2 : 0;  /* MAIN.ASM:3873-3875  cmp [sprite_sens_y],0; jns @@ok6 */
+    vel_sign_bits  = (ball->vx < 0) ? 1 : 0;   /* MAIN.ASM:3869-3871 */
+    vel_sign_bits |= (ball->vy < 0) ? 2 : 0;   /* MAIN.ASM:3873-3875 */
 
     new_direction = 0; /* MAIN.ASM:3842  mov new_direction,Off */
 
     for (i = 0; i < n; i++) {
         int corner_bits = 0;
-        int idx1 = -1, idx2 = -1;
-        int d1 = 0, d2 = 0;
+        int idx1, idx2;
 
-        /* Check corner 1  MAIN.ASM:3849-3853
-         * P0-ASM-4: check_brick_at_point now applies damage in-place
-         * (MAIN.ASM:3996 dec B [esi+ebx]). Destruction is reported via d1. */
-        if (check_brick_at_point(table_x1[i], table_y1[i],
-                                  bricks, brick_count, level_flag,
-                                  ball->is_iron, ball->owner, &idx1, &d1)) {
-            corner_bits |= 0x01; /* MAIN.ASM:3853  or ebp,01b */
-        }
-        /* Record this corner's hit (bounceable or transparent) */
-        if (idx1 >= 0 && result.hit_count < MAX_BRICK_HITS_PER_FRAME) {
-            result.hit_indices[result.hit_count]    = idx1;
-            result.destroyed_flag[result.hit_count] = d1;
-            result.hit_count++;
+        /* MAIN.ASM:3849-3853 corner 1 / 3855-3859 corner 2 */
+        if (check_brick_at_point(table_x1[i], table_y1[i], bricks, brick_count,
+                                 level_flag, mode, ball->owner, &result, &idx1))
+            corner_bits |= 0x01;
+        if (check_brick_at_point(table_x2[i], table_y2[i], bricks, brick_count,
+                                 level_flag, mode, ball->owner, &result, &idx2))
+            corner_bits |= 0x02;
+
+        if (corner_bits && !result.hit) {
+            result.hit = 1;
+            result.brick_index = (corner_bits & 0x01) ? idx1 : idx2;
         }
 
-        /* Check corner 2  MAIN.ASM:3855-3859 */
-        if (check_brick_at_point(table_x2[i], table_y2[i],
-                                  bricks, brick_count, level_flag,
-                                  ball->is_iron, ball->owner, &idx2, &d2)) {
-            corner_bits |= 0x02; /* MAIN.ASM:3859  or ebp,10b */
-        }
-        if (idx2 >= 0 && result.hit_count < MAX_BRICK_HITS_PER_FRAME) {
-            result.hit_indices[result.hit_count]    = idx2;
-            result.destroyed_flag[result.hit_count] = d2;
-            result.hit_count++;
-        }
-
-        /* Iron ball: destroy normal bricks along the path without bouncing.
-         * MAIN.ASM:4032-4055  detect_brique decrements HP, bounce is skipped. */
-        if (ball->is_iron) {
-            iron_destroy_at(table_x1[i], table_y1[i],
-                            bricks, brick_count, level_flag, ball->owner, &result);
-            iron_destroy_at(table_x2[i], table_y2[i],
-                            bricks, brick_count, level_flag, ball->owner, &result);
-        }
-
-        /* MAIN.ASM:3861-3866  cmp ebp,0 je @@cont;
-         *                      cmp [sprite_rebond],Off je @@cont;
-         *                      cmp new_direction,Off jne @@cont */
-        if (corner_bits != 0 && new_direction == 0) {
-            /* MAIN.ASM:3877-3879  shl ebx,2; or ebx,ebp; mov new_direction,ebx */
+        /* MAIN.ASM:3861-3866  cmp ebp,0 / je ; cmp sprite_rebond,Off / je ;
+         *                      cmp new_direction,Off / jne */
+        if (corner_bits != 0 && rebond && new_direction == 0) {
+            /* MAIN.ASM:3877-3879  shl ebx,2 / or ebx,ebp / mov new_direction,ebx */
             new_direction = (vel_sign_bits << 2) | corner_bits;
-
-            /* Record first bounceable brick hit (compat with single-hit callers) */
-            if (result.brick_index == -1) {
-                int pick_idx = (corner_bits & 0x01) ? idx1 : idx2;
-                int pick_d   = (corner_bits & 0x01) ? d1   : d2;
-                result.hit = 1;
-                result.brick_index = pick_idx;
-                result.destroyed   = pick_d;
-            }
         }
-        /* MAIN.ASM:3881  add edi,4  (advance to next table slot) — handled by i++ */
     }
 
     /* ---- Step 6: change_direction  MAIN.ASM:3905-3932 ---- */
     if (new_direction != 0) {
         result.face = s_dir_lookup[new_direction & 0xF];
-
-        /* Apply bounce to ball velocity */
-        if (result.face == FACE_X || result.face == FACE_BOTH) {
-            ball_bounce_x(ball); /* MAIN.ASM:3548  inverse_sens_x: neg vx */
-        }
-        if (result.face == FACE_Y || result.face == FACE_BOTH) {
-            ball_bounce_y(ball); /* MAIN.ASM:3559  inverse_sens_y: neg vy */
-        }
-
-        /* P0-ASM-4: HP decrement already applied inside check_brick_at_point
-         * (MAIN.ASM:3996 dec B [esi+ebx]). No extra brick_hit here. */
+        if (result.face == FACE_X || result.face == FACE_BOTH)
+            ball_bounce_x(ball); /* MAIN.ASM:3548  inverse_sens_x */
+        if (result.face == FACE_Y || result.face == FACE_BOTH)
+            ball_bounce_y(ball); /* MAIN.ASM:3559  inverse_sens_y */
     }
-
     return result;
+}
+
+BrickCollision collision_bricks(Ball *ball, Brick *bricks, int brick_count)
+{
+    /* MAIN.ASM:2844-2846  iron ball = sprite_rebond Off */
+    return collision_sweep(ball, BALL_W, BALL_H, !ball->is_iron, SWEEP_BALL,
+                           bricks, brick_count);
 }
 
 /* --------------------------------------------------------------------------
@@ -527,8 +353,8 @@ BrickCollision collision_bricks(Ball *ball, Brick *bricks, int brick_count)
  *   min_x = PLAY_X1 = 112         (bord_x)
  *   max_x = PLAY_X2 - BALL_W      (limite_x - ball_size = 528 - 9 = 519)
  *   min_y = PLAY_Y1 = 0           (bord_y)
- *   Bottom: no wall at all — ball_lost() kills the ball at the paddle centre
- *   line (pos_y >= 424, MAIN.ASM:4526-4541), well above the screen edge.
+ *   max_y = SCREEN_H - BALL_H = 471 (screen_y - ball_size), reached only by
+ *   a ball in the Kill state (past the paddle line, MAIN.ASM:4526-4545).
  * -------------------------------------------------------------------------- */
 void collision_walls(Ball *ball, int ghost_active)
 {
@@ -565,11 +391,16 @@ void collision_walls(Ball *ball, int ghost_active)
     {
         int ny = ball->y + ball->vy;
 
-        /* Top wall: ny <= PLAY_Y1  MAIN.ASM:3520-3521  cmp eax,[sprite_min_y]; jbe */
-        if (ny <= PLAY_Y1) {
+        /* MAIN.ASM:3517-3521  cmp eax,[sprite_max_y] / jae ; cmp eax,[sprite_min_y] / jbe
+         * max_y = screen_y - size_y (Init_Sprites, MAIN.ASM:1461-1463). A live ball
+         * turns Kill at the paddle line (ball_lost) long before 471; only a
+         * Kill ball reaches this floor, bounces, and is then removed
+         * (detect_destruction, MAIN.ASM:4568-4583). */
+        if (ny >= SCREEN_H - BALL_H) {
+            ball_bounce_y(ball);
+        } else if (ny <= PLAY_Y1) {
             ball_bounce_y(ball);                /* MAIN.ASM:3527  call inverse_sens_y */
         }
-        /* Bottom: no bounce — ball_lost() handles detection separately. */
     }
 }
 

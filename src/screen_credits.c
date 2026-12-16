@@ -1,8 +1,10 @@
-/* screen_credits.c — Original 6 credit GIFs played in sequence with fade.
+/* screen_credits.c — Credits, MAIN.ASM:139-203 @@credit.
  * Triggered from menu 6 (miscellaneous → credits).
- * Mirrors MAIN.ASM:53-190 display_intro/display_intro_2.
+ *   @@credit_again: load_intro_anim (intro.flc, no input read),
+ *   credit_m, g, c, w, e through display_intro, each one leaving to the
+ *   menu if wait_click saw a key or a click (jc @@exit_credit),
+ *   jmp @@credit_again.
  */
-
 #include "screen_credits.h"
 #include "assets.h"
 #include "constants.h"
@@ -10,7 +12,6 @@
 #include <raylib.h>
 
 static const char *s_credit_files[CREDITS_SLIDE_COUNT] = {
-    ASSETS_BASE "credits/credit_b.png",
     ASSETS_BASE "credits/credit_m.png",
     ASSETS_BASE "credits/credit_g.png",
     ASSETS_BASE "credits/credit_c.png",
@@ -58,86 +59,83 @@ void credits_reset(CreditsAssets *a) {
     a->current = 0;
     a->timer   = 0;
     a->alpha   = 0.0f;
+    a->skip    = 0;
     a->phase   = CREDITS_PHASE_INTRO;
     animation_reset(&a->intro);
+}
+
+static void credits_leave(ScreenState *state, CreditsAssets *a) {
+    credits_reset(a);
+    /* @@exit_credit → jmp intro → get_menu: the main menu (MAIN.ASM:262). */
+    state->game_mode    = STATE_MENU;
+    state->current_menu = 1;
 }
 
 void credits_update(ScreenState *state, CreditsAssets *a, const FrameInput *input) {
     if (!state) return;
     if (!a || !a->loaded) {
         state->game_mode    = STATE_MENU;
-        state->current_menu = 6;
+        state->current_menu = 1;
         return;
     }
 
     a->timer++;
 
-    int skip = (a->timer > 10) &&
-               (GetKeyPressed() != 0 || input->click_pressed ||
-                gamepad_confirm() || gamepad_back() || gamepad_start() ||
-                IsKeyPressed(KEY_ESCAPE));
-    if (skip) {
-        credits_reset(a);
-        state->game_mode    = STATE_MENU;
-        state->current_menu = 6;
-        return;
-    }
+    int pressed = (GetKeyPressed() != 0 || input->click_pressed ||
+                   gamepad_confirm() || gamepad_back() || gamepad_start() ||
+                   IsKeyPressed(KEY_ESCAPE));
 
-    /* Phase 1: intro anim (MAIN.ASM:145-190 @@credit — intro.flc plays
-     * first). Lazy-load on first visit, then advance; when it finishes,
-     * switch to slides. */
+    /* Phase 1: intro.flc (load_intro_anim, FILE.ASM:54-114) — played to its
+     * last frame, no input read. Lazy-load on first visit. */
     if (a->phase == CREDITS_PHASE_INTRO) {
         credits_intro_ensure_loaded(a);
-        if (a->intro.frame_count > 0) {
-            animation_update(&a->intro);
-            if (animation_is_finished(&a->intro)) {
-                a->phase = CREDITS_PHASE_SLIDES;
-                a->timer = 0;
-                a->current = 0;
-                a->alpha = 0.0f;
-            }
-        } else {
-            /* Intro assets missing on disk — skip to slides. */
-            a->phase = CREDITS_PHASE_SLIDES;
-            a->timer = 0;
+        if (a->intro.frame_count == 0 || (animation_update(&a->intro),
+                                          animation_is_finished(&a->intro))) {
+            a->phase   = CREDITS_PHASE_SLIDES;
+            a->timer   = 0;
+            a->current = 0;
+            a->alpha   = 0.0f;
+            a->skip    = 0;
         }
         return;
     }
 
-    /* MAIN.ASM:145-197 `@@credit_again` loops the whole sequence until the
-     * user hits ESC (mapped to escape/back/click above). If no slides
-     * loaded at all we bail out safely. */
-    if (a->slide_count == 0) {
-        credits_reset(a);
-        state->game_mode    = STATE_MENU;
-        state->current_menu = 6;
-        return;
-    }
-    if (a->current >= a->slide_count) {
-        /* Guard against stale state — wrap and fall through. */
-        a->current = 0;
-        a->timer   = 0;
-        a->alpha   = 0.0f;
+    if (a->slide_count == 0) { credits_leave(state, a); return; }
+    if (a->current >= a->slide_count) a->current = 0;
+
+    int fade_in  = CREDITS_FADE_IN_FRAMES;
+    int hold     = CREDITS_HOLD_FRAMES;
+    int fade_out = CREDITS_FADE_OUT_FRAMES;
+
+    /* display_intro reads input only in its wait_click; a key typed during
+     * the fade-in is still pending when that wait starts. A key typed during
+     * the fade-out is pending too: that fade-out is the Shade_Off of the NEXT
+     * display_intro's load_gif, after its wait_keyboard_release
+     * (MAIN.ASM:868-870, FILE.ASM:549-555), so it ends the next picture. */
+    if (pressed) a->skip = 1;
+    if (a->skip && a->timer >= fade_in && a->timer < fade_in + hold) {
+        credits_leave(state, a); return;
     }
 
-    int fade  = CREDITS_FADE_FRAMES;
-    int hold  = CREDITS_HOLD_FRAMES;
-    int total = fade + hold + fade;
-
-    if (a->timer < fade) {
-        a->alpha = (float)a->timer / (float)fade;
-    } else if (a->timer < fade + hold) {
+    if (a->timer < fade_in) {
+        a->alpha = (float)a->timer / (float)fade_in;
+    } else if (a->timer < fade_in + hold) {
         a->alpha = 1.0f;
-    } else if (a->timer < total) {
-        a->alpha = 1.0f - (float)(a->timer - fade - hold) / (float)fade;
+    } else if (a->timer < fade_in + hold + fade_out) {
+        a->alpha = 1.0f - (float)(a->timer - fade_in - hold) / (float)fade_out;
     } else {
         a->current++;
         a->timer = 0;
         a->alpha = 0.0f;
-        /* MAIN.ASM:197 `jmp @@credit_again` — loop back to the first slide
-         * instead of exiting. Only ESC/click/back (handled above) exits. */
+        /* a->skip set during the fade-out carries to the next picture. */
+        /* MAIN.ASM:197  jmp @@credit_again — back to intro.flc, whose
+         * load_intro_anim calls wait_keyboard_release after its Shade_Off
+         * (FILE.ASM:69-84): the pending key is dropped. */
         if (a->current >= a->slide_count) {
+            a->skip    = 0;
             a->current = 0;
+            a->phase   = CREDITS_PHASE_INTRO;
+            animation_reset(&a->intro);
         }
     }
 }

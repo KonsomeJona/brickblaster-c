@@ -13,7 +13,7 @@
 #define GIF_FPS           30   /* 30 fps (1 frame out of 2 at 60 Hz) */
 #define GIF_MAX_FRAMES   900   /* auto-stop after 30 s */
 
-/* -DGIF_RECORDER=OFF drops gif_recorder.c from the target (CMakeLists.txt:80)
+/* -DGIF_RECORDER=OFF drops gif_recorder.c from the target (CMakeLists.txt, OFF by default)
  * but main.c calls these four unconditionally, so without stubs the build
  * simply failed to link — the documented "vanilla" flag was unusable on every
  * platform. Inline no-ops keep the call sites free of #ifdef noise. */

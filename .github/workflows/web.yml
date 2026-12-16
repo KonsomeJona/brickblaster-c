@@ -59,9 +59,8 @@ jobs:
       - name: Configure
         # CMAKE_POLICY_VERSION_MINIMUM: same workaround as the desktop CI
         # (raylib 5.0 declares an older cmake_minimum_required than modern
-        # CMake accepts). Note: GIF_RECORDER stays ON — turning it OFF does
-        # not link on ANY platform (main.c calls gif_recorder_* unconditionally
-        # while the option only drops gif_recorder.c from the target).
+        # CMake accepts). GIF_RECORDER and DEV_CHEATS keep their default,
+        # OFF: no F12 recorder and no F9 test board in the published build.
         run: >
           emcmake cmake -B build-web
           -DCMAKE_BUILD_TYPE=Release

@@ -74,11 +74,16 @@ void wear_input_init(void *android_app_ptr)
 
     /* Keep a global ref so the class isn't GC'd */
     s_activity_class = (*env)->NewGlobalRef(env, cls);
+    (*env)->DeleteLocalRef(env, cls);
 
+    /* A failed lookup leaves NoSuchMethodError pending: clear it before the
+     * next JNI call (the second lookup included), or the process aborts. */
     s_consume_rotary = (*env)->GetStaticMethodID(env, s_activity_class,
                            "jniConsumeRotaryDelta", "()F");
+    if (!s_consume_rotary) (*env)->ExceptionClear(env);
     s_consume_press  = (*env)->GetStaticMethodID(env, s_activity_class,
                            "jniConsumeCrownPress",  "()Z");
+    if (!s_consume_press) (*env)->ExceptionClear(env);
 
     if (!s_consume_rotary || !s_consume_press) {
         LOGE("wear_input_init: JNI method not found");
@@ -100,7 +105,9 @@ float wear_consume_rotary_delta(void)
     (*s_jvm)->AttachCurrentThread(s_jvm, &env, NULL);
     if (!env) return 0.0f;
 
-    return (*env)->CallStaticFloatMethod(env, s_activity_class, s_consume_rotary);
+    float v = (*env)->CallStaticFloatMethod(env, s_activity_class, s_consume_rotary);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return 0.0f; }
+    return v;
 }
 
 /* -------------------------------------------------------------------------
@@ -114,7 +121,9 @@ int wear_consume_crown_press(void)
     (*s_jvm)->AttachCurrentThread(s_jvm, &env, NULL);
     if (!env) return 0;
 
-    return (int)(*env)->CallStaticBooleanMethod(env, s_activity_class, s_consume_press);
+    int v = (int)(*env)->CallStaticBooleanMethod(env, s_activity_class, s_consume_press);
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return 0; }
+    return v;
 }
 
 #endif /* PLATFORM_ANDROID */

@@ -23,13 +23,14 @@ static int       s_recording = 0;
 static int       s_frame_count = 0;
 static int       s_toggle_tick = 0;  /* skip every other frame to get 30 FPS */
 static char      s_filename[256];
-/* Persistent RGBA8 buffer reused across frames to avoid per-frame malloc.
- * Sized for SCREEN_W × SCREEN_H × 4 = 640×480×4 = 1 228 800 bytes. */
-static unsigned char s_frame_buf[SCREEN_W * SCREEN_H * 4];
 
 static void make_filename(char *out, int n) {
     time_t t = time(NULL);
     struct tm *tm = localtime(&t);
+    if (!tm) {   /* clock out of range: localtime has no answer */
+        snprintf(out, n, "bb_capture_%ld.gif", (long)t);
+        return;
+    }
     snprintf(out, n, "bb_%04d%02d%02d_%02d%02d%02d.gif",
              tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
              tm->tm_hour, tm->tm_min, tm->tm_sec);

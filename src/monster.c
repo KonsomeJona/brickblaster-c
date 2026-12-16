@@ -1,5 +1,6 @@
 #include "monster.h"
 #include "asm_random.h"  /* 1999 generator — asm_get_random is 0..n INCLUSIVE */
+#include "collision.h"   /* collision_sweep — detect_colision_brique, monster mode */
 #include <string.h>   /* memset */
 
 /* --------------------------------------------------------------------------
@@ -113,13 +114,31 @@ int monster_add_now(Monster *monsters, int *spawn_counter, Difficulty diff,
 /* --------------------------------------------------------------------------
  * monster_update
  *
- * MAIN.ASM:3089-3125  Refresh_Monster:
- *   For each active monster:
- *     call detect_colision_wall  (handled externally)
- *     call move_ball             (pos += sens)
- *     Top-wall bounce: if pos_y <= 0 for 32 frames, reverse sens_y
+ * MAIN.ASM:3089-3125  Refresh_Monster, per live monster:
+ *   call detect_colision_wall          ; predictive, BEFORE the move
+ *   cmp game_mode,PLAYING / jne @@cont
+ *   call detect_colision_brique        ; two-corner sweep, monster mode:
+ *                                      ; stc on every live cell, no damage
+ *   call detect_colision_cursor_*      ; no effect on a monster (4245-4249)
+ *   @@cont: call move_ball
+ *   cmp pos_y,0 / jg @@next ; 32 frames at y <= 0 → sens_y = -1
+ * C13: the port used to move first, clamp, then resolve brick overlaps with
+ * an axis-of-least-penetration AABB, with no PLAYING gate.
  * -------------------------------------------------------------------------- */
-void monster_update(Monster *monsters)
+static void monster_walls(Monster *m)
+{
+    /* MAIN.ASM:3500-3528 with the monster's limits (MAIN.ASM:3014-3024):
+     * x in [bord_x, limite_x - 32], y in [bord_y, screen_y - 32]. Both
+     * compares are unsigned (jae / jbe): a negative target is "past max". */
+    int nx = m->x + m->vx;
+    int ny = m->y + m->vy;
+    if ((unsigned)nx >= (unsigned)(PLAY_X2 - MONSTER_W) || nx <= PLAY_X1)
+        m->vx = -m->vx;                 /* inverse_sens_x (no detect_blocage */
+    if ((unsigned)ny >= (unsigned)(SCREEN_H - MONSTER_H) || ny <= PLAY_Y1)
+        m->vy = -m->vy;                 /*  for a monster, MAIN.ASM:5359-5360) */
+}
+
+void monster_update(Monster *monsters, Brick *bricks, int playing)
 {
     int i;
     for (i = 0; i < NBS_MONSTER; i++) {
@@ -162,47 +181,36 @@ void monster_update(Monster *monsters)
 
         if (!monsters[i].active) continue;
 
-        /* Move — MAIN.ASM:3107  call move_ball (pos += sens) */
+        monster_walls(&monsters[i]);                     /* MAIN.ASM:3097 */
+
+        if (playing && bricks) {                         /* MAIN.ASM:3098-3103 */
+            Ball s;
+            memset(&s, 0, sizeof(s));
+            s.x = monsters[i].x;  s.y = monsters[i].y;
+            s.vx = monsters[i].vx; s.vy = monsters[i].vy;
+            s.active = 1;
+            /* rebond On (MAIN.ASM:3009); the sweep's bounce is the
+             * change_direction table, written back to the monster. */
+            collision_sweep(&s, MONSTER_W, MONSTER_H, 1, SWEEP_MONSTER,
+                            bricks, BRICK_COUNT);
+            monsters[i].vx = s.vx;
+            monsters[i].vy = s.vy;
+        }
+
+        /* MAIN.ASM:3107  call move_ball (pos += sens) */
         monsters[i].x += monsters[i].vx;
         monsters[i].y += monsters[i].vy;
 
-        /* Wall bounce — MAIN.ASM:3097  call detect_colision_wall
-         * Boundaries: X [112, 496], Y [0, 448]
-         * MAIN.ASM:3014-3020 */
-        if (monsters[i].x <= PLAY_X1) {
-            monsters[i].x = PLAY_X1;
-            monsters[i].vx = -monsters[i].vx;
-        } else if (monsters[i].x >= PLAY_X2 - MONSTER_W) {
-            monsters[i].x = PLAY_X2 - MONSTER_W;
-            monsters[i].vx = -monsters[i].vx;
-        }
-        if (monsters[i].y >= SCREEN_H - MONSTER_H) {
-            monsters[i].y = SCREEN_H - MONSTER_H;
-            monsters[i].vy = -monsters[i].vy;
-        }
-
-        /* Top-wall bounce.
-         *
-         * ASM MAIN.ASM:3497-3530 detect_colision_wall runs BEFORE move_ball
-         * and flips sens_y when (pos_y + sens_y) <= min_y (`jbe`). So in
-         * normal play the monster bounces off the ceiling automatically
-         * via wall collision — y>0 on the next check, counter_3 never
-         * accumulates.
-         *
-         * MAIN.ASM:3109-3115 is a 32-frame edge-case quirk: if the
-         * monster stays at y<=0 for 32 consecutive frames (only reachable
-         * if detect_colision_wall's bounce fails for some reason), force
-         * sens_y=-1. Writing -1 (up) when already at y<=0 is almost
-         * certainly an ASM typo for `neg sens_y` (flip) — the original
-         * dev's intent was to unstick the sprite. Taking -1 literally
-         * keeps it stuck (user-reported bug "monsters stuck at ceiling").
-         *
-         * We match the ASM's EFFECTIVE behaviour (bounce off ceiling) via
-         * the conditional flip that mirrors detect_colision_wall's
-         * inverse_sens_y path. */
+        /* MAIN.ASM:3109-3115, literally: 32 frames at y <= 0 set sens_y to
+         * -1. The predictive wall test above flips sens_y before the sprite
+         * can reach y <= 0, so this stays dormant as in 1999; the port's
+         * old move-then-clamp order could reach 0, which is why an earlier
+         * revision replaced it with a flip. */
         if (monsters[i].y <= 0) {
-            monsters[i].y = 0;
-            if (monsters[i].vy < 0) monsters[i].vy = -monsters[i].vy;
+            if (++monsters[i].top_bounce_ctr >= 32) {
+                monsters[i].top_bounce_ctr = 0;
+                monsters[i].vy = -1;
+            }
         }
 
         /* Animation tick — MAIN.ASM:3030  sprite_shape_speed = monster_speed (5) */

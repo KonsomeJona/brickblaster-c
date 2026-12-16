@@ -56,6 +56,17 @@ typedef struct {
 
     /* Animation tick counter — mirrors DRAW.ASM:Refresh_Sprites frame counter */
     int             frame;
+
+    /* 1 = leave the bricks out (remove_wall, HISCORE.ASM:128 and 158-174:
+     * the duel result panel is shown over the bare play area). */
+    int             hide_bricks;
+
+    /* Palette copy shown (DRAW.ASM:218-237 init_shade): 0 = full colours,
+     * k = every channel lowered by 8*k. Set by main.c's Shade_Off/Shade_On. */
+    int             shade_level;
+    /* 1 while the night palette is on (copy 16, MAIN.ASM:6650-6658). Set by
+     * draw_frame_to_canvas from the game; main.c clears it every live frame. */
+    int             night_on;
 } DrawContext;
 
 /*

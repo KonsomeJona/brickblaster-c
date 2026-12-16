@@ -34,7 +34,7 @@ void ball_init(Ball *b, int x, int y)
     b->antistuck_2 = 0;
     b->prev_x     = x;
     b->prev_y     = y;
-    b->telepod_timer = 0;
+    b->kill       = 0;
     b->speed_counter = 0;  /* F1-C: per-ball counter; reset by the game tick to
                             * speed_level, 1:1 with the ASM frame.
                             * MAIN.ASM:3388-3394 per-sprite sprite_speed_counter. */

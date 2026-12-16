@@ -90,7 +90,6 @@ add_library(brickblaster SHARED
     ${SRC}/music_manager.c
     ${SRC}/screen_manager.c
     ${SRC}/screen_menu.c
-    ${SRC}/screen_intro.c
     ${SRC}/screen_intro_original.c
     ${SRC}/screen_hiscore.c
     ${SRC}/screen_credits.c
@@ -100,6 +99,7 @@ add_library(brickblaster SHARED
     ${SRC}/input_frame.c
     ${SRC}/i18n.c
     ${SRC}/settings.c
+    ${SRC}/paths.c
     ${SRC}/gif_recorder.c
     ${SRC}/screen_editor.c
     # Android-only input glue (not in the root/desktop source list)

@@ -34,6 +34,9 @@ static void update_scale_cache(void) {
     int ww = GetScreenWidth();
     int wh = GetScreenHeight();
     if (ww == s_cached_ww && wh == s_cached_wh) return;
+    /* 0-px surface (app paused, window not ready): keep the previous scale
+     * instead of dividing by zero in to_canvas, like letterbox_get. */
+    if (ww <= 0 || wh <= 0) return;
     s_cached_ww = ww;
     s_cached_wh = wh;
     float sx = (float)ww / SCREEN_W;

@@ -232,3 +232,13 @@ int level_brick_is_special(unsigned char b) {
 int level_brick_hp(unsigned char b) {
     return b & 0x1F;
 }
+
+int level_next(int current, int total, int demo_flag, int *victory) {
+    int next = current + 1;
+    if (total < 1) total = 1;
+    if (victory) *victory = 0;
+    if (next <= total) return next;
+    if (demo_flag) return 1;
+    if (victory) *victory = 1;
+    return total;
+}

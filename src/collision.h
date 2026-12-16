@@ -54,46 +54,52 @@ typedef enum {
 } CollisionFace;
 
 /* P0-ASM-4: per MAIN.ASM:3996 the level table is decremented for EACH corner
- * that lands on a brick cell during a single frame. We record up to
- * MAX_BRICK_HITS_PER_FRAME distinct cells. In practice the trajectory
- * iteration yields at most 2 corners x n sub-steps hits, but since the
- * level_flag[] array prevents repeat hits on the same brick, the distinct
- * count is bounded by the number of unique cells touched. 8 is a comfortable
- * upper bound for normal ball speeds. */
-#define MAX_BRICK_HITS_PER_FRAME 8
+ * that lands on a brick cell during a single frame. detect_brique tests
+ * incassable/teleporter cells BEFORE the level_flag de-duplication
+ * (MAIN.ASM:3981-3982 jae @@collision, then 3988-3991 level_flag), so those
+ * two kinds are reported at every sweep point that lands on them: up to
+ * 2 corners x MAX_SUBSTEPS entries. */
+#define MAX_BRICK_HITS_PER_FRAME (2 * MAX_SUBSTEPS)
+
+/* Who is sweeping: detect_colision_brique is shared by balls, shots and
+ * monsters, and detect_brique branches on sprite_mode. */
+typedef enum {
+    SWEEP_BALL    = 0,
+    SWEEP_SHOT    = 1,  /* teleporte_ball returns at once for a shot (MAIN.ASM:1529-1530) */
+    SWEEP_MONSTER = 2   /* stc without any damage (MAIN.ASM:3993-3994, 4049-4050) */
+} SweepMode;
 
 typedef struct {
     int           hit;          /* 1 if any collidable brick was struck                 */
-    int           brick_index;  /* 0-389 grid index of first brick hit, -1 if none      */
-    CollisionFace face;         /* which axes to invert                                  */
+    int           brick_index;  /* grid index of the first bounce brick, -1 if none     */
+    CollisionFace face;         /* which axes to invert (FACE_NONE: new_direction Off)   */
     int           destroyed;    /* 1 if the FIRST struck brick's hp reached 0 (compat)   */
-    /* Multi-brick-per-frame (P0-ASM-4): list of ALL bricks damaged this frame,
-     * in order encountered. Includes transparent bricks (no bounce) and
-     * normal-bounce bricks. `destroyed_flag[i]` is 1 if bricks[i] was
-     * destroyed by this frame's hit. */
+    /* Every detect_brique event of the sweep, in ASM order: damaged
+     * normal/transparent cells (once per cell per sweep, level_flag) and
+     * incassable/teleporter cells (at every point that lands on them).
+     * `hit_type[i]` is the BrickType at the time of the hit; the caller
+     * plays the sound and runs inc_score / random_options / teleporte_ball
+     * per entry, in this order, as detect_brique does inline. */
     int           hit_count;
     int           hit_indices[MAX_BRICK_HITS_PER_FRAME];
     int           destroyed_flag[MAX_BRICK_HITS_PER_FRAME];
+    int           hit_type[MAX_BRICK_HITS_PER_FRAME];
 } BrickCollision;
 
 /* --------------------------------------------------------------------------
- * collision_bricks
+ * collision_bricks / collision_sweep
  *
- * Move ball one frame using trajectory interpolation (detect_colision_brique).
- * Checks both leading corners at each sub-step.  On hit:
- *   - Applies bounce (ball_bounce_x / ball_bounce_y via face)
- *   - Calls brick_hit on the struck brick (hp--)
- *   - Iron ball (is_iron==1) passes through BRICK_NORMAL bricks but still
- *     bounces off BRICK_INDESTRUCTIBLE and BRICK_TELEPORTER.
- *   - Transparent bricks (BRICK_TRANSPARENT) never collide.
- *
- * bricks:      full 390-element grid; inactive bricks (active==0) are skipped.
- * brick_count: must be BRICK_COUNT (390) in normal gameplay.
- *
- * Returns BrickCollision; caller uses brick_index to spawn powerup / score.
- *
- * MAIN.ASM:3831  detect_colision_brique
+ * MAIN.ASM:3831-3888  detect_colision_brique, with detect_brique
+ * (MAIN.ASM:3947-4111) at both leading corners of every sweep point.
+ * collision_sweep takes the sprite size and mode; collision_bricks is the
+ * ball case (BALL_W x BALL_H, rebond = !is_iron).
+ *   - rebond Off (iron ball, big shot): cells are still hit, damaged and
+ *     reported, but new_direction is never set (MAIN.ASM:3862-3864).
+ *   - The bounce (change_direction) is applied to `s`; a shot caller reads
+ *     `face != FACE_NONE` as @@shoot_off instead.
  * -------------------------------------------------------------------------- */
+BrickCollision collision_sweep(Ball *s, int size_x, int size_y, int rebond,
+                               SweepMode mode, Brick *bricks, int brick_count);
 BrickCollision collision_bricks(Ball *ball, Brick *bricks, int brick_count);
 
 /* --------------------------------------------------------------------------
@@ -106,8 +112,9 @@ BrickCollision collision_bricks(Ball *ball, Brick *bricks, int brick_count);
  *   Left  wall: ball_x <= PLAY_X1 (112)  → bounce_x, clamp to PLAY_X1
  *   Right wall: ball_x + BALL_W >= PLAY_X2 (528) → bounce_x, clamp
  *   Top   wall: ball_y <= PLAY_Y1 (0)    → bounce_y, clamp
- *   Bottom:     no wall — ball_lost() kills the ball at the paddle centre
- *               line (pos_y >= 424, MAIN.ASM:4526-4541), well above SCREEN_H
+ *   Bottom wall: ball_y + vy >= SCREEN_H - BALL_H (471) → bounce_y. Only a
+ *               ball in the Kill state (past the paddle line, pos_y >= 424,
+ *               MAIN.ASM:4526-4545) gets that far.
  *
  * Iter 2 fix #10: ghost balls bounce off walls normally; `ghost_active` is
  * ignored but kept for API compatibility. Verified against MAIN.ASM:3497.

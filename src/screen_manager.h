@@ -18,7 +18,6 @@
 #endif
 
 typedef enum {
-    STATE_INTRO = 0,
     STATE_TITLE = 1,
     STATE_READY_TO_PLAY = 2,
     STATE_PLAYING = 3,
@@ -56,12 +55,53 @@ typedef struct {
     int sfx_volume;            // FILE.ASM:816  User_Volume_Sfx — 0..64
     int drag_enabled;          // 1=finger drag moves paddle, 0=off (default 1)
     int tilt_enabled;          // 1=accelerometer tilt moves paddle, 0=off (default 0)
-    int button_speed;          // Pad button speed: 1=VeryLow..5=VeryHigh (default 3=Med)
+    int button_speed;          // Pad button speed: 1=VeryLow..5=VeryHigh (default 2 = x1.0; 3 = x1.4 on phones)
     int tilt_speed;            // Tilt sensitivity: 1=VeryLow..5=VeryHigh (default 3=Med)
 } ScreenState;
 
 /* Initialize screen state */
 void screen_state_init(ScreenState *state);
 
+/* Track wanted for the current state (a MusicTrack), or -1 to keep the
+ * one that is playing. */
+int screen_desired_music(const ScreenState *state);
+
 /* Update music based on current state */
 void screen_update_music(ScreenState *state, MusicManager *music);
+
+/* ---------------------------------------------------------------------------
+ * Palette fades — DRAW.ASM:275-356 Shade_Off / Shade_On.
+ *
+ * init_shade (DRAW.ASM:218-237) builds 32 copies of the palette, copy k with
+ * every 6-bit component lowered by 2*k (floored at 0). Shade_Off sets copies
+ * 0..31, one per vsync; Shade_On sets 31..0. Both block the game: nothing but
+ * the vsync (and calc_random in wait_synchro) runs while they play. The
+ * port's assets are the 6-bit palette times 4, so copy k is a subtraction of
+ * 8*k from each 8-bit channel (draw.c applies it to the whole picture).
+ * Night (MAIN.ASM:6650-6658) is copy 16, and Shade_Off starts from 16 when
+ * night is on (DRAW.ASM:282-285).
+ * ------------------------------------------------------------------------- */
+#define SHADE_OUT   1   /* Shade_Off over the picture that was on screen */
+#define SHADE_IN    2   /* Shade_On over the first picture of the next one */
+#define SHADE_STEPS 32  /* Shade_Len_32 = 256*3*32 (DRAW.ASM:361) */
+#define SHADE_NIGHT 16  /* MAIN.ASM:6650  mov edi,256*3*16 */
+
+/* Which fades the 1999 game plays when it goes from screen `from` to `to`
+ * (SHADE_OUT | SHADE_IN, or 0). from = -1: the program has just started. */
+int screen_shade_for_transition(int from, int to);
+
+typedef struct {
+    int phase;       /* 0 none, 1 Shade_Off, 2 hold (one live frame), 3 Shade_On */
+    int level;       /* palette copy on screen, 0..31 */
+    int fade_in;     /* Shade_On follows the live frame */
+} ShadeFx;
+
+/* Start the fades `flags` (SHADE_OUT/SHADE_IN). night = 1 if the night
+ * palette was on screen. */
+void shade_start(ShadeFx *s, int flags, int night);
+/* Advance one frame. Returns 1 if the frame is a frozen fade frame (show the
+ * last picture at s->level and run nothing else), 0 if the game runs this
+ * frame; s->level is then the copy to show it with. */
+int  shade_step(ShadeFx *s);
+/* Call at the end of a live frame: the hold frame starts Shade_On. */
+void shade_end_live_frame(ShadeFx *s);

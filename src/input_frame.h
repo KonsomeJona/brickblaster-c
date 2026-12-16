@@ -13,8 +13,15 @@ typedef struct {
     float stick_x;          /* -1.0..1.0 analog stick (gamepad), 0 in deadzone */
     float crown_delta;      /* Wear OS rotary encoder delta (0 on other platforms) */
     float tilt_x;           /* -1.0..1.0 accelerometer tilt (mobile TILT mode, 0 elsewhere) */
-    float button_speed_mul; /* pad button speed multiplier (1.0=low, 1.4=med, 2.0=high) */
+    float button_speed_mul; /* key/pad step multiplier: 0.6, 1.0 (default), 1.4 (phones), 2.0, 2.8 */
     float tilt_speed_mul;   /* tilt sensitivity multiplier (0.8=low, 1.5=med, 2.5=high) */
+
+    /* Relative mouse (desktop builds) — MOUSE.ASM:229-233 reads the motion
+     * counters (INT 33h AX=0Bh), not a position. game.c applies Mouse_Speed,
+     * REVERSE and move_x (MOUSE.ASM:342-363, 234-236, 264-288) to these. */
+    int   mouse_rel_active; /* 1 = the paddle follows mouse_mickeys_x */
+    int   mouse_mickeys_x;  /* horizontal motion since last frame, in OS pixels
+                             * (taken as mickeys — supposed 1:1) */
 
     /* Pointer (mouse/touch) — already in GAME coordinates (post-letterbox) */
     int   pointer_active;   /* 1 = pointer moved/touched this frame */
@@ -29,6 +36,12 @@ typedef struct {
      * tests that state, so it needs the held flag, while launching a ball
      * needs the edge above. */
     int   fire_held;        /* 1 = fire is held down right now */
+
+    /* CTRL held. read_click (MOUSE.ASM:454-455) counts CTRL as a click:
+     * it serves the ball (MAIN.ASM:5286) and, for player 2 on the
+     * keyboard, fires (read_click_player_2, MOUSE.ASM:475-476). Player 1's
+     * gun stays on the mouse button (read_click_player_1, MOUSE.ASM:506-511). */
+    int   ctrl_held;
 
     /* Click (edge-triggered) — centralised mouse/touch click for menus */
     int   click_pressed;    /* 1 = left mouse button pressed this frame */
@@ -45,15 +58,15 @@ typedef struct {
     int   any_input;        /* 1 = any key/button/touch/mouse-move detected */
 
     /* Dev */
-    int   dev_f9_pressed;   /* 1 = F9 pressed (dev test toggle) */
+    int   dev_f9_pressed;   /* 1 = F9 pressed (dev test toggle, -DDEV_CHEATS=ON only) */
 
     /* Player 2 input (multiplayer).
      * Source chosen in menu 3 (ctrl player 2): computer/keyboard/joystick.
      * Filled by frame_input_poll_p2() when nbs_player > 1. */
-    int   p2_left;          /* ZQSD Q or gamepad1 left */
-    int   p2_right;         /* ZQSD D or gamepad1 right */
+    int   p2_left;          /* Q/A or gamepad1 left */
+    int   p2_right;         /* D or gamepad1 right */
     float p2_stick_x;       /* gamepad1 stick */
-    int   p2_fire;          /* F key or gamepad1 A (edge) */
+    int   p2_fire;          /* CTRL, F or gamepad1 A (edge) */
     int   p2_fire_held;     /* same button, current state — see fire_held */
 } FrameInput;
 
@@ -75,6 +88,18 @@ typedef struct {
  * decide); 0 on desktop and Wear OS. */
 int input_touch_ui_active(void);
 
+/* Key/pad step multiplier for a ScreenState.button_speed level (1..5;
+ * anything else falls back to Medium). Level 2, the desktop default, is x1.0:
+ * player 1's keys then step by the paddle speed, like player 2's keys and the
+ * single 1999 keyboard step speed_counter (MOUSE.ASM:49-51, 70-72, 77). Inline
+ * so the headless tests (which do not build input_frame.c) check the table. */
+static inline float input_button_speed_mul(int button_speed) {
+    static const float tbl[] = { 0.6f, 1.0f, 1.4f, 2.0f, 2.8f };
+    int bi = button_speed - 1;
+    if (bi < 0 || bi > 4) bi = 2;  /* default Medium */
+    return tbl[bi];
+}
+
 /* Poll all input sources and fill the FrameInput struct.
  * Must be called exactly once per frame, before game_update().
  *
@@ -92,7 +117,7 @@ void frame_input_poll(FrameInput *out, int drag_enabled, int tilt_enabled,
 
 /* Poll P2 input based on control mode.
  * mode: 0=computer (zero input here; main.c calls demo_ai_player_2() after
- *       this to fill p2_* fields), 1=keyboard (ZQSD+F),
+ *       this to fill p2_* fields), 1=keyboard (Q/A, D, CTRL or F),
  *       2=joystick (gamepad 1 stick + A). */
 void frame_input_poll_p2(FrameInput *out, int mode);
 

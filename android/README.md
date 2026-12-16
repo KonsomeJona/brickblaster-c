@@ -55,10 +55,10 @@ built before that fallback boots fine but plays no music.
 - The APK **compiles and packages**; it has not yet been soak-tested on a
   physical phone. Lifecycle (home/back/rotate), audio focus, and pause
   behaviour are untested.
-- High scores and settings (`data/blaster.scr`, `data/blaster.cfg`,
-  `data/blaster.usr`) are opened with plain `fopen` relative paths — on
-  Android these files won't resolve, so scores/settings will not persist
-  until the paths are routed to the app's internal storage.
+- `data/blaster.cfg` and the default `data/blaster.usr` are packaged as
+  APK assets (`stageAssets` copies `../data`) and read through the asset
+  manager; high scores and volumes are written to the app's internal
+  storage (`src/paths.c`). Not yet verified on a device.
 - Touch controls (`src/mobile_controls.c`), drag, and accelerometer tilt
   are wired but untuned on real hardware.
 

@@ -150,77 +150,104 @@ static int split_kv(char *line, char **out_key, char **out_val) {
     return 1;
 }
 
-int settings_load_cfg(GameConfig *cfg, const char *path) {
-    if (!cfg || !path) return 0;
-    FILE *f = fopen(path, "r");
-    if (!f) return 0;
+/* Apply one "<key> : (<values>)" line of Blaster.cfg to cfg. */
+static void apply_cfg_line(GameConfig *cfg, char *line) {
+    char *key = NULL, *val = NULL;
+    if (!split_kv(line, &key, &val)) return;
 
-    char line[512];
-    while (fgets(line, sizeof(line), f)) {
-        char *key = NULL, *val = NULL;
-        if (!split_kv(line, &key, &val)) continue;
+    int vals[3] = {0, 0, 0};
+    int n = parse_values(val, vals, 3);
+    if (n <= 0) return;
 
-        int vals[3] = {0, 0, 0};
-        int n = parse_values(val, vals, 3);
-        if (n <= 0) continue;
+    /* Single-value globals */
+    if (ci_equal(key, "extra_life"))             { cfg->bonus_extra_life = vals[0]; return; }
+    if (ci_equal(key, "mouse_speed"))            { cfg->mouse_speed      = vals[0]; return; }
+    /* ASM dec edx after read (FILE.ASM:950): stored value = Nbs_Life - 1. */
+    if (ci_equal(key, "nbs_life"))               { cfg->nbs_ball_start   = vals[0] - 1; return; }
+    if (ci_equal(key, "start_level"))            { cfg->start_level      = vals[0]; return; }
+    if (ci_equal(key, "freq_change_speed"))      { cfg->speed_delai      = vals[0]; return; }
 
-        /* Single-value globals */
-        if (ci_equal(key, "extra_life"))             { cfg->bonus_extra_life = vals[0]; continue; }
-        if (ci_equal(key, "mouse_speed"))            { cfg->mouse_speed      = vals[0]; continue; }
-        /* ASM dec edx after read (FILE.ASM:950): stored value = Nbs_Life - 1. */
-        if (ci_equal(key, "nbs_life"))               { cfg->nbs_ball_start   = vals[0] - 1; continue; }
-        if (ci_equal(key, "start_level"))            { cfg->start_level      = vals[0]; continue; }
-        if (ci_equal(key, "freq_change_speed"))      { cfg->speed_delai      = vals[0]; continue; }
-
-        /* 3-value per-difficulty tuples */
-        if (ci_equal(key, "time_between_option")) {
-            if (n >= 3) {
-                cfg->delai_between_option[0] = vals[0];
-                cfg->delai_between_option[1] = vals[1];
-                cfg->delai_between_option[2] = vals[2];
-            }
-            continue;
+    /* 3-value per-difficulty tuples */
+    if (ci_equal(key, "time_between_option")) {
+        if (n >= 3) {
+            cfg->delai_between_option[0] = vals[0];
+            cfg->delai_between_option[1] = vals[1];
+            cfg->delai_between_option[2] = vals[2];
         }
-        if (ci_equal(key, "freq_create_monster")) {
-            if (n >= 3) {
-                cfg->monster_delai[0] = vals[0];
-                cfg->monster_delai[1] = vals[1];
-                cfg->monster_delai[2] = vals[2];
-            }
-            continue;
+        return;
+    }
+    if (ci_equal(key, "freq_create_monster")) {
+        if (n >= 3) {
+            cfg->monster_delai[0] = vals[0];
+            cfg->monster_delai[1] = vals[1];
+            cfg->monster_delai[2] = vals[2];
         }
-        if (ci_equal(key, "start_speed")) {
-            if (n >= 3) {
-                cfg->speed_start[0] = vals[0];
-                cfg->speed_start[1] = vals[1];
-                cfg->speed_start[2] = vals[2];
-            }
-            continue;
+        return;
+    }
+    if (ci_equal(key, "start_speed")) {
+        if (n >= 3) {
+            cfg->speed_start[0] = vals[0];
+            cfg->speed_start[1] = vals[1];
+            cfg->speed_start[2] = vals[2];
         }
-        if (ci_equal(key, "nbs_change_speed_level")) {
-            if (n >= 3) {
-                cfg->change_speed_level[0] = vals[0];
-                cfg->change_speed_level[1] = vals[1];
-                cfg->change_speed_level[2] = vals[2];
-            }
-            continue;
+        return;
+    }
+    if (ci_equal(key, "nbs_change_speed_level")) {
+        if (n >= 3) {
+            cfg->change_speed_level[0] = vals[0];
+            cfg->change_speed_level[1] = vals[1];
+            cfg->change_speed_level[2] = vals[2];
         }
-
-        /* Freq_Option_* */
-        for (int i = 0; i < 24; i++) {
-            if (ci_equal(key, FREQ_KEYS[i])) {
-                if (n >= 3) {
-                    cfg->freq_option[i][0] = vals[0];
-                    cfg->freq_option[i][1] = vals[1];
-                    cfg->freq_option[i][2] = vals[2];
-                }
-                break;
-            }
-        }
+        return;
     }
 
-    fclose(f);
+    /* Freq_Option_* */
+    for (int i = 0; i < 24; i++) {
+        if (ci_equal(key, FREQ_KEYS[i])) {
+            if (n >= 3) {
+                cfg->freq_option[i][0] = vals[0];
+                cfg->freq_option[i][1] = vals[1];
+                cfg->freq_option[i][2] = vals[2];
+            }
+            break;
+        }
+    }
+}
+
+int settings_parse_cfg(GameConfig *cfg, const char *text) {
+    if (!cfg || !text) return 0;
+    /* Line by line, at most 511 bytes kept per line (same bound as the
+     * former fgets buffer). */
+    const char *p = text;
+    while (*p) {
+        char line[512];
+        size_t n = 0;
+        while (*p && *p != '\n') {
+            if (n < sizeof(line) - 1) line[n++] = *p;
+            p++;
+        }
+        if (*p == '\n') p++;
+        line[n] = 0;
+        apply_cfg_line(cfg, line);
+    }
     return 1;
+}
+
+int settings_load_cfg(GameConfig *cfg, const char *path) {
+    if (!cfg || !path) return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return 0; }
+    long size = ftell(f);
+    if (size < 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return 0; }
+    char *text = (char *)malloc((size_t)size + 1);
+    if (!text) { fclose(f); return 0; }
+    size_t got = fread(text, 1, (size_t)size, f);
+    fclose(f);
+    text[got] = 0;
+    int ok = settings_parse_cfg(cfg, text);
+    free(text);
+    return ok;
 }
 
 /* Iter 2 fix #11: .usr file is a 2-BYTE blob in ASM, not 2 floats.
@@ -232,6 +259,17 @@ int settings_load_cfg(GameConfig *cfg, const char *path) {
  * Each byte is a volume level 0..64, carried through unchanged. Collapsing
  * them to on/off booleans destroys the player's setting: the .usr shipped
  * with the game holds 22 40 hex = music 34, sfx 64. */
+int settings_parse_usr(int *volume, int *volume_sfx,
+                       const unsigned char *bytes, int n) {
+    if (!volume || !volume_sfx || !bytes || n < 2) return 0;
+    /* Clamp to [0,64] (ASM range). */
+    unsigned char b0 = bytes[0]; if (b0 > 64) b0 = 64;
+    unsigned char b1 = bytes[1]; if (b1 > 64) b1 = 64;
+    *volume     = (int)b0;
+    *volume_sfx = (int)b1;
+    return 1;
+}
+
 int settings_load_usr(int *volume, int *volume_sfx, const char *path) {
     if (!volume || !volume_sfx || !path) return 0;
     FILE *f = fopen(path, "rb");
@@ -240,12 +278,7 @@ int settings_load_usr(int *volume, int *volume_sfx, const char *path) {
     size_t n = fread(bytes, sizeof(unsigned char), 2, f);
     fclose(f);
     if (n != 2) return 0;
-    /* Clamp to [0,64] (ASM range). */
-    unsigned char b0 = bytes[0]; if (b0 > 64) b0 = 64;
-    unsigned char b1 = bytes[1]; if (b1 > 64) b1 = 64;
-    *volume     = (int)b0;
-    *volume_sfx = (int)b1;
-    return 1;
+    return settings_parse_usr(volume, volume_sfx, bytes, 2);
 }
 
 int settings_save_usr(int volume, int volume_sfx, const char *path) {

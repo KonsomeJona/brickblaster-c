@@ -5,12 +5,18 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 add_compile_definitions(BRICKBLASTER_VERSION="${PROJECT_VERSION}")
 
 # TakoHi publisher branding (logo + URL at end of intro).
-# Default ON for distributed builds; set to OFF for a 100% vanilla port.
+# Default ON for distributed builds; OFF removes the slide only — the other
+# changes from 1999 are listed in the README (GPL §5 notice).
 option(TAKOHI_BRANDING "Show TakoHi publisher slide at end of intro" ON)
 
 # F12 GIF recorder — non-original debug tool for README demo GIFs.
-# Default ON; set to OFF for a 100% vanilla build.
-option(GIF_RECORDER "F12 in-game GIF screen recorder" ON)
+# OFF by default since the December 2026 audit (A15): a release plays like the
+# 1999 game, which has no F12. Turn it ON to record README demo GIFs.
+option(GIF_RECORDER "F12 in-game GIF screen recorder" OFF)
+
+# F9 test board (19 balls, an option per brick, scores still saved) — a
+# developer cheat, not in the 1999 game. Never ON in a release build.
+option(DEV_CHEATS "F9 developer test board" OFF)
 
 # -------------------------------------------------------------------------
 # Raylib
@@ -43,6 +49,9 @@ endif()
 if(GIF_RECORDER)
     add_compile_definitions(GIF_RECORDER=1)
 endif()
+if(DEV_CHEATS)
+    add_compile_definitions(BB_DEV_CHEATS=1)
+endif()
 
 # -------------------------------------------------------------------------
 # Game executable
@@ -67,7 +76,6 @@ add_executable(brickblaster
     src/music_manager.c
     src/screen_manager.c
     src/screen_menu.c
-    src/screen_intro.c
     src/screen_intro_original.c
     src/screen_hiscore.c
     src/screen_credits.c
@@ -77,6 +85,7 @@ add_executable(brickblaster
     src/input_frame.c
     src/i18n.c
     src/settings.c
+    src/paths.c
     $<$<BOOL:${GIF_RECORDER}>:src/gif_recorder.c>
     src/screen_editor.c
     $<$<PLATFORM_ID:Windows>:src/brickblaster.rc>
@@ -84,6 +93,10 @@ add_executable(brickblaster
 target_link_libraries(brickblaster raylib)
 if(MSVC)
     target_link_libraries(brickblaster Shell32)
+endif()
+if(APPLE)
+    # i18n.c asks CFLocaleCopyPreferredLanguages for the system language.
+    target_link_libraries(brickblaster "-framework CoreFoundation")
 endif()
 target_include_directories(brickblaster PRIVATE src)
 
@@ -107,7 +120,7 @@ if(EMSCRIPTEN)
     # Emit brickblaster.html (+ .js/.wasm/.data) through our shell page.
     set_target_properties(brickblaster PROPERTIES
         SUFFIX ".html"
-        LINK_DEPENDS "${CMAKE_SOURCE_DIR}/web/shell.html")
+        LINK_DEPENDS "${CMAKE_SOURCE_DIR}/web/shell.html;${CMAKE_SOURCE_DIR}/web/idbfs-pre.js")
 
     # No ASYNCIFY: the main loop is handed to emscripten_set_main_loop with
     # simulate_infinite_loop=1, so main() unwinds cleanly to the browser —
@@ -121,9 +134,13 @@ if(EMSCRIPTEN)
         "-sSTACK_SIZE=1048576"
         "SHELL:--shell-file ${CMAKE_SOURCE_DIR}/web/shell.html"
         "SHELL:--preload-file ${WEB_ASSETS_DIR}@assets"
-        # data/ ships blaster.cfg/.scr/.usr defaults; hiscore/settings writes
-        # land in MEMFS (lost on reload — no IDBFS persistence wired yet).
+        # data/ ships the read-only blaster.cfg / default blaster.usr.
         "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/data@data"
+        # Saves (blaster.scr / blaster.usr) go to /save, an IDBFS mount kept
+        # in IndexedDB so they survive a reload (src/paths.c). The pre-js
+        # mounts it and loads it before main() runs.
+        "-lidbfs.js"
+        "SHELL:--pre-js ${CMAKE_SOURCE_DIR}/web/idbfs-pre.js"
     )
 endif()
 
@@ -157,9 +174,16 @@ if(BUILD_TESTS)
         src/game.c src/ball.c src/brick.c src/collision.c src/powerup.c
         src/monster.c src/paddle.c src/level.c src/asm_random.c src/demo.c
         src/audio.c src/hiscore.c src/settings.c src/font.c src/i18n.c
+        src/paths.c
+        src/screen_final.c src/screen_hiscore.c src/screen_manager.c
+        src/animation.c src/music_manager.c
+        src/screen_credits.c src/screen_intro_original.c src/assets.c
     )
     target_include_directories(bb_tests PRIVATE src)
     target_link_libraries(bb_tests raylib)
+    if(APPLE)
+        target_link_libraries(bb_tests "-framework CoreFoundation")
+    endif()
     enable_testing()
     add_test(NAME parity
              COMMAND bb_tests

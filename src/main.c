@@ -3,16 +3,15 @@
  * Wires together: window, assets, game state machine, all screens, music.
  *
  * State machine (mirrors MAIN.ASM:60-128  intro: / @@play / @@demo):
- *   STATE_INTRO              → intro animation (36 frames)
- *   STATE_TITLE              → title screen
+ *   STATE_INTRO_ORIGINAL     → Media.gif + credit_b (MAIN.ASM:53-57)
  *   STATE_MENU               → 7-part menu system
  *   STATE_HISCORE            → high scores display and name entry
- *   STATE_CREDITS            → 5-slide credits
+ *   STATE_CREDITS            → intro.flc + 5 credit GIFs, looped
  *   STATE_READY_TO_PLAY      → ready overlay (ball on paddle, waiting for fire)
  *   STATE_READY_TO_PLAY_AGAIN→ ready overlay after losing a life
  *   STATE_PLAYING            → gameplay
  *   STATE_PAUSED             → pause overlay
- *   STATE_GAME_OVER          → game over overlay then → menu
+ *   STATE_GAME_OVER          → game over, then the table and a new game
  *   STATE_NEW_PLAY           → level advance (handled in main loop)
  *   STATE_FINAL              → victory animation
  *
@@ -27,7 +26,6 @@
 #include "rlgl.h"
 #include "constants.h"
 #include "screen_manager.h"
-#include "screen_intro.h"
 #include "screen_intro_original.h"
 #include "screen_menu.h"
 #include "screen_hiscore.h"
@@ -68,8 +66,8 @@
 #include "screen_editor.h"
 extern void editor_bind_assets(Assets *a);
 #include "input_frame.h"
-#include "demo.h"
 #include "settings.h"
+#include "paths.h"
 #include <stdio.h>
 
 /* -----------------------------------------------------------------------
@@ -83,7 +81,6 @@ static DrawContext       dc;
 static Game              game;
 static int               game_initialized = 0;
 
-static IntroAssets          intro;
 static IntroOriginalAssets  intro_original;
 static MenuAssets           menu;
 static HiscoreScreenState hiscore_screen;
@@ -116,10 +113,28 @@ static FrameInput         fi;  /* polled once per frame, passed to game_update *
 #define FINISH_DRAWING() EndDrawing()
 #endif
 
+/* Shade_Off / Shade_On (DRAW.ASM:275-356) between screens — see
+ * screen_shade_for_transition. Not on Wear OS: a dark screen there trips the
+ * ambient-mode sensor and the app freezes (see the intro note in main()). */
+#if defined(PLATFORM_ANDROID) && !defined(BRICKBLASTER_MOBILE)
+#define SHADE_ENABLED 0
+#else
+#define SHADE_ENABLED 1
+#endif
+static ShadeFx shade;
+
 
 /* Pause cooldown prevents instant unpause from same input that paused. */
 #define PAUSE_COOLDOWN_FRAMES 20
 static int pause_cooldown = 0;
+
+/* Score that goes into the table: game over and victory alike.
+ * Coop pools both players' points (mode 1). */
+static int end_of_game_score(void) {
+    int sc = game.score;
+    if (game.game_mode == 1) sc = game.score + game.score_2;
+    return sc;
+}
 
 /* -----------------------------------------------------------------------
  * init_game_session — first-entry game initialisation.
@@ -166,8 +181,15 @@ static void init_game_session(void) {
      * which point the port silently ignored them. */
     game_set_cfg_scalars(&game, cfg.nbs_ball_start, cfg.speed_delai,
                          cfg.speed_start, cfg.bonus_extra_life);
+    /* FILE.ASM:944-946  mov mouse_speed,edx — read by control_mouse_speed
+     * (MOUSE.ASM:342-363) on every relative mouse move. */
+    game_set_mouse_speed(&game, cfg.mouse_speed);
     /* Demo mode: transfer flag so game AI drives the paddle */
     if (state.demo_flag) game.demo_active = 1;
+    /* MAIN.ASM:110-116  2 players with control_2 == COMPUTER: computer_flag.
+     * game.c then drives cursor_2 exactly as demo_move_x_player_2 does. */
+    if (!state.demo_flag && state.nbs_player > 1 && state.control_p2 == 0)
+        game.computer_p2 = 1;
     /* Dev test mode: load test level with all brick types */
     if (state.dev_test) {
         game.dev_test = 1;
@@ -181,9 +203,17 @@ static void init_game_session(void) {
      *   mov current_level,eax
      * get_random(N) returns 0..N INCLUSIVE (MAIN.ASM:5103-5127: masks then
      * rejects while eax > N), so dec/get_random/inc yields a level in
-     * 1..level_number (1..40). Normal play always starts on level 1. */
+     * 1..level_number (1..40). Normal play starts on Start_Level. */
     {
-        int start_level = 1;
+        /* MAIN.ASM:1001-1002  mov eax,start_level / mov current_level,eax —
+         * Start_Level from Blaster.cfg (FILE.ASM:953-955), 1 by default.
+         * Clamped to the world's levels: the ASM does not check it. */
+        int start_level = cfg.start_level;
+        {
+            int n = level_count(game.world);
+            if (start_level < 1) start_level = 1;
+            if (n > 0 && start_level > n) start_level = n;
+        }
         if (state.demo_flag) {
             int n = level_count(game.world);
             if (n > 0) start_level = asm_get_random(n - 1) + 1;
@@ -274,12 +304,78 @@ static void UpdateDrawFrame(void) {
         music_manager_set_volume(&music, state.music_volume);
         prev_music_volume = state.music_volume;
     }
+#if defined(PLATFORM_WEB) || defined(PLATFORM_ANDROID)
+    /* The web page and the Android process are closed without running the
+     * exit code below main loop, so Write_Config_User (MAIN.ASM:1372, at
+     * exit) never happens there. Save the volumes once they have stopped
+     * changing for half a second instead. */
+    {
+        static int saved_m = -2, saved_s = -2, last_m, last_s, settle = 0;
+        if (saved_m == -2) {
+            saved_m = last_m = state.music_volume;
+            saved_s = last_s = state.sfx_volume;
+        }
+        if (state.music_volume != last_m || state.sfx_volume != last_s) {
+            last_m = state.music_volume;   /* still moving: restart the wait */
+            last_s = state.sfx_volume;
+            settle = 0;
+        } else if (last_m != saved_m || last_s != saved_s) {
+            if (++settle >= 30) {
+                if (settings_save_usr(state.music_volume, state.sfx_volume,
+                                      paths_save("blaster.usr")))
+                    paths_flush();
+                saved_m = last_m;
+                saved_s = last_s;
+                settle = 0;
+            }
+        }
+    }
+#endif
 
-    /* Update music based on current state (BEFORE music_manager_update) */
-    screen_update_music(&state, &music);
+    /* A Shade_Off / Shade_On step: the 1999 game runs nothing but the vsync
+     * while the palette fades (DRAW.ASM:286-312, 338-353), so the last
+     * picture stays frozen and no input is read. The music keeps playing,
+     * and calc_random has already ticked above (wait_synchro). */
+    int shade_frozen = shade_step(&shade);
+
+    /* Update music based on current state (BEFORE music_manager_update).
+     * Not during a Shade_Off: the next screen loads its module after it
+     * (_Display_score: Shade_Off HISCORE.ASM:94/114, Load_Music 183), so the
+     * old one plays on over the fade. */
+    if (shade.phase != 1) screen_update_music(&state, &music);
 
     /* Update streaming music */
     music_manager_update(&music);
+
+    if (shade_frozen) {
+        dc.shade_level = shade.level;
+        BeginDrawing();
+        ClearBackground(BLACK);
+        draw_canvas_to_screen(&dc, &game);
+        FINISH_DRAWING();
+        goto frame_end;
+    }
+    dc.shade_level = shade.level;
+    dc.night_on    = 0;   /* draw_frame_to_canvas sets it on game screens */
+
+#if !defined(PLATFORM_WEB) && !defined(PLATFORM_ANDROID) && !defined(UWP_BUILD)
+    /* Relative mouse (A4): during play the cursor is captured, so the
+     * motion counters keep running at the screen edges as INT 33h AX=0Bh
+     * did (MOUSE.ASM:229-233). Released on every other screen (menus,
+     * pause, scores) and during the attract demo, which nobody is playing,
+     * so the mouse can leave the window. */
+    {
+        static int captured = 0;
+        int want = !state.demo_flag &&
+                   (state.game_mode == STATE_PLAYING ||
+                    state.game_mode == STATE_READY_TO_PLAY ||
+                    state.game_mode == STATE_READY_TO_PLAY_AGAIN);
+        if (want != captured) {
+            if (want) DisableCursor(); else EnableCursor();
+            captured = want;
+        }
+    }
+#endif
 
     /* Poll all input sources into a single platform-agnostic struct.
      * Must be called exactly once per frame, before game_update().
@@ -301,14 +397,11 @@ static void UpdateDrawFrame(void) {
         /* Poll P2 input when multiplayer active. */
         if (state.nbs_player > 1) {
             frame_input_poll_p2(&fi, state.control_p2);
-            /* Computer-controlled P2: inject AI inputs into the shared
-             * FrameInput so game.c's existing P2 pipeline (paddle_2 move,
-             * laser fire, magnetic launch) runs unchanged.
-             * ASM ref: MAIN.ASM:5131-5144 demo_move_x_player_1 (P2 twin). */
-            if (state.control_p2 == 0 && game_initialized)
-                demo_ai_player_2(&game, &fi);
+            /* Computer-controlled P2 (control_p2 == 0) is driven inside
+             * game_update from game.computer_p2 — MAIN.ASM:5148-5166
+             * demo_move_x_player_2, 3289-3290, 2118-2129. */
         }
-        /* Pause: P key, ESC, gamepad Start, or the on-screen touch button
+        /* Pause: P key, gamepad Start, or the on-screen touch button
          * (hit-tested inside frame_input_poll when the touch UI is active —
          * see PAUSE_BTN_* / input_touch_ui_active in input_frame.h). */
     }
@@ -321,7 +414,7 @@ static void UpdateDrawFrame(void) {
     if (IsKeyPressed(KEY_F12)) gif_recorder_toggle();
 
     if (state.game_mode == STATE_NEW_PLAY && game_initialized) {
-        game.level_num++;
+        int victory = 0;
         /* MAIN.ASM:912-929  next_level:
          *   inc current_level / mov eax,current_level
          *   cmp eax,level_number / jbe _next_level
@@ -329,9 +422,9 @@ static void UpdateDrawFrame(void) {
          * level_number is the PLAYABLE count from search_level_number
          * (MAIN.ASM:5025-5041, stops at the first 0xFF block) — 40 per
          * world, NOT the 80-slot file capacity. */
-        int total = level_count(game.world);
-        if (total < 1) total = 1;   /* missing file: end campaign now */
-        if (game.level_num > total) {
+        game.level_num = level_next(game.level_num, level_count(game.world),
+                                    state.demo_flag, &victory);
+        if (victory) {
             /* MAIN.ASM:920-932  next_level, past the last level:
              *   cmp game_mode,EDIT / je @@ok
              *   cmp computer_flag,On / je @@cont
@@ -339,12 +432,10 @@ static void UpdateDrawFrame(void) {
              * @@cont: call display_score_from_final    ; victory
              * @@ok:   mov current_level,1              ; demo wraps to level 1
              * The demo never triggers the victory sequence — it loops. */
-            if (state.demo_flag) {
-                game.level_num = 1;
-            } else {
-                /* All playable levels done — victory! */
-                state.game_mode = STATE_FINAL;
-            }
+            /* level_next keeps the last level: level_txt still holds it
+             * (display_level, FONTE.ASM:117-133, only runs when a level is
+             * loaded), and detect_new_score stores that (HISCORE.ASM:268-269). */
+            state.game_mode = STATE_FINAL;
         }
         if (state.game_mode != STATE_FINAL) {
             game_load_level(&game, game.level_num);
@@ -374,24 +465,8 @@ static void UpdateDrawFrame(void) {
     switch (state.game_mode) {
 
     /* ---------------------------------------------------------------
-     * STATE_INTRO: Intro animation
-     * MAIN.ASM:176-188
-     * --------------------------------------------------------------- */
-    case STATE_INTRO:
-        intro_assets_load(&intro);
-        intro_update(&state, &intro, &fi);
-        BeginTextureMode(dc.canvas);
-        intro_draw(&intro);
-        EndTextureMode();
-        BeginDrawing();
-        ClearBackground(BLACK);
-        draw_canvas_to_screen(&dc, &game);
-        FINISH_DRAWING();
-        break;
-
-    /* ---------------------------------------------------------------
-     * STATE_INTRO_ORIGINAL: 36-frame intro.flc + 6 credit GIFs
-     * MAIN.ASM:53-190 display_intro / FILE.ASM:54-114
+     * STATE_INTRO_ORIGINAL: Media.gif then credit_b.gif
+     * MAIN.ASM:53-57 display_intro_2 / display_intro
      * --------------------------------------------------------------- */
     case STATE_INTRO_ORIGINAL:
         intro_original_assets_load(&intro_original);
@@ -489,16 +564,23 @@ static void UpdateDrawFrame(void) {
      * FILE.ASM:118-183
      * --------------------------------------------------------------- */
     case STATE_FINAL:
-        final_assets_load(&final_screen);   /* lazy: loads 384 frames on first entry */
-        final_update(&state, &final_screen, &fi);
-        BeginDrawing();
+        final_assets_load(&final_screen);   /* lazy: loads 385 frames on first entry */
+        final_update(&state, &final_screen, &fi, &hiscore_screen, &hiscores,
+                     end_of_game_score(), game.level_num);
+        /* Into the 640x480 canvas like every other screen, so the FLC and
+         * the text are scaled and letterboxed with the window. */
+        BeginTextureMode(dc.canvas);
         ClearBackground(BLACK);
         final_draw(&final_screen);
-        /* P1-ASM-21/22: after anim, overlay the final_text (solo/coop)
-         * or final_dual (duel "winner is ...") modal until the user
-         * clicks or 5 s elapse. */
+        /* After the FLC: final_text (solo/coop) until a click — there is
+         * no timeout (HISCORE.ASM:52-53 wait_click with ecx = -1). */
         final_draw_modal(&final_screen, &state, &game);
+        EndTextureMode();
+        BeginDrawing();
+        ClearBackground(BLACK);
+        draw_canvas_to_screen(&dc, &game);
         FINISH_DRAWING();
+        if (state.game_mode == STATE_HISCORE) input_wait_click_release();
         break;
 
     /* ---------------------------------------------------------------
@@ -509,10 +591,11 @@ static void UpdateDrawFrame(void) {
      * --------------------------------------------------------------- */
     case STATE_READY_TO_PLAY:
     case STATE_READY_TO_PLAY_AGAIN:
-        /* ESC bails out of the session back to the main menu — modern UX
-         * convention (not in ASM, which only listened for fire on this
-         * overlay). Checked before spawn/draw so a stray press doesn't
-         * initialise a game that the user immediately abandons. */
+        /* ESC leaves the game for the main menu, as in 1999: the game loop
+         * tests it on every frame, "ready ?" included (MAIN.ASM:1138-1139
+         * `cmp B [ebp+all],escape / je @@exit`, then `ret` at 1183-1192).
+         * Checked before spawn/draw so a stray press doesn't initialise a
+         * game that the user immediately abandons. */
         if (IsKeyPressed(KEY_ESCAPE)) {
             state.game_mode    = STATE_MENU;
             state.current_menu = 1;
@@ -575,6 +658,16 @@ static void UpdateDrawFrame(void) {
          * initialise the session on demand. */
         if (!game_initialized) init_game_session();
 
+        /* ESC: straight back to the menu (MAIN.ASM:1138-1139, 1183-1192),
+         * demo included. */
+        if (IsKeyPressed(KEY_ESCAPE)) {
+            state.game_mode    = STATE_MENU;
+            state.current_menu = 1;
+            game.state         = STATE_MENU;
+            game_initialized   = 0;
+            break;
+        }
+
         /* Pause: P key, gamepad Start, or pause button. */
         if (fi.pause_pressed) {
             game.state      = STATE_PAUSED;
@@ -622,6 +715,10 @@ static void UpdateDrawFrame(void) {
      * MAIN.ASM:1257-1276
      * --------------------------------------------------------------- */
     case STATE_PAUSED: {
+        /* The frozen game under the pause keeps its night palette: a quit to
+         * the menu from here starts Shade_Off from copy 16 (DRAW.ASM:282-285)
+         * even on the frames that break out before draw_frame_to_canvas. */
+        dc.night_on = game.night_active ? 1 : 0;
         /* Cooldown: ignore all unpause input for the first N frames after pausing.
          * Prevents the same tap that triggered pause from immediately unpausing. */
         /* Handle music/sfx toggle + resume/exit button taps every frame.
@@ -630,11 +727,11 @@ static void UpdateDrawFrame(void) {
         /* EXIT may have changed state to STATE_MENU — don't override it */
         if (state.game_mode != STATE_PAUSED) break;
 
-        /* ESC from a paused game exits to the main menu — desktop UX
-         * convention (David feedback, 2026-04-21). Checked before the
-         * generic "any key resumes" block so ESC gets the priority
-         * interpretation. Also matches pause_pressed logic in
-         * input_frame.c where ESC toggles pause from PLAYING. */
+        /* ESC from a paused game exits to the main menu. Port addition,
+         * kept on purpose (David feedback, 2026-04-21): in 1999 any key,
+         * ESC included, only resumes (MAIN.ASM:1265-1272). Listed in the
+         * README GPL §5 notice. Checked before the generic "any key
+         * resumes" block so ESC gets the priority interpretation. */
         if (IsKeyPressed(KEY_ESCAPE)) {
             state.game_mode    = STATE_MENU;
             state.current_menu = 1;
@@ -685,17 +782,16 @@ static void UpdateDrawFrame(void) {
      * MAIN.ASM:4666-4695
      * --------------------------------------------------------------- */
     case STATE_GAME_OVER:
-        /* ESC short-circuits the hiscore entry and returns to menu —
-         * modern UX convention (not in ASM). */
-        if (IsKeyPressed(KEY_ESCAPE)) {
-            game_over_timer  = 0;
-            game_initialized = 0;
-            state.game_mode  = STATE_MENU;
-            input_wait_click_release();
-            break;
-        }
+        /* No ESC shortcut here: in 1999 the game over runs display_score
+         * at once (MAIN.ASM:4678-4689), so the score table and the name
+         * entry always come first. ESC is just a key that skips the wait
+         * below; the record is no longer lost. */
         game_over_timer++;
+        /* Duel: HISCORE.ASM:128-130  remove_wall / draw_sprites /
+         * refresh_sprites — the bricks are wiped before final_dual. */
+        dc.hide_bricks = (game.game_mode == 2);
         draw_frame_to_canvas(&dc, &game);   /* frozen game underneath */
+        dc.hide_bricks = 0;
         BeginTextureMode(dc.canvas);
         {
             /* HISCORE.ASM:133-140  Display_score @@exit (dual):
@@ -709,9 +805,12 @@ static void UpdateDrawFrame(void) {
              * asymmetric (once one player triggers game over, the other's
              * counter stops decrementing), so exactly one survivor exists. */
             if (game.game_mode == 2) {
-                /* HISCORE.ASM:106-141  Display_score with dual_flag On: the
+                /* MAIN.ASM:4680-4682 prints option_text_over first, then
+                 * HISCORE.ASM:106-141  Display_score with dual_flag On: the
                  * final_dual panel with the winner label patched in — this is
                  * the duel result screen, not an overlay banner. */
+                draw_game_over_screen(&state, &game_over_timer,
+                                      game.game_mode, -1);
                 final_draw_dual_gameover(&game);
             } else {
                 draw_game_over_screen(&state, &game_over_timer,
@@ -732,45 +831,31 @@ static void UpdateDrawFrame(void) {
             int can_skip = (game_over_timer >= 30) &&
                            (GetKeyPressed() != 0 || fi.click_pressed ||
                             gamepad_confirm() || gamepad_back());
-            if (!(can_skip || game_over_timer >= GAME_OVER_DELAY_FRAMES)) break;
+            /* Duel: HISCORE.ASM:149-150  mov ecx,-1 / call wait_click — the
+             * panel stays until a click or a key, it never closes alone. */
+            int timed_out = (game.game_mode != 2) &&
+                            game_over_timer >= GAME_OVER_DELAY_FRAMES;
+            if (!(can_skip || timed_out)) break;
         }
         {
             game_over_timer  = 0;
             game_initialized = 0;
-            /* HISCORE.ASM:28-29  dual_flag skips hiscore entry entirely —
-             * duel scores must NOT contaminate the coop leaderboard. */
+            /* HISCORE.ASM:108-110  Display_score: cmp dual_flag,On / je @@exit
+             * — no table for a duel. Then MAIN.ASM:4689 NEW_PLAY →
+             * @@play_again (MAIN.ASM:1092-1093, 1194-1211): a NEW DUEL with
+             * the same settings, not the menu. */
             if (game.game_mode == 2) {
-                state.game_mode = STATE_MENU;
+                state.game_mode = STATE_READY_TO_PLAY;
+                input_wait_click_release();
                 break;
             }
             /* HISCORE.ASM:216-274  detect_new_score -- check if score qualifies */
             int hs_mode = (state.nbs_player > 1) ? 1 : 0;
-            /* Coop mode 1: combined score P1+P2 (dual handled by early break above). */
-            int hs_score = game.score;
-            if (game.game_mode == 1) hs_score = game.score + game.score_2;
-            /* HISCORE.ASM:178-212  _Display_score runs Load_Score →
-             * detect_new_score → print_score UNCONDITIONALLY: the table is
-             * always shown after a game. Only the NAME ENTRY is conditional —
-             * detect_new_score leaves name_adrs = Off when the score does not
-             * qualify (HISCORE.ASM:235-237) and Get_name then falls straight
-             * to @@end (HISCORE.ASM:281-282, 341-344 `mov ecx,-1 / wait_click`),
-             * i.e. the table sits there until the player clicks. */
-            if (hiscore_qualifies(&hiscores, hs_mode, hs_score)) {
-                int rank = hiscore_insert(&hiscores, hs_mode, "???????????????",
-                                          hs_score, game.level_num);
-                hiscore_screen.entry_rank = (rank >= 0) ? rank : 0;
-                hiscore_screen.name_entry_active = 1;
-                hiscore_screen.name_entry_pos = 0;
-                /* HISCORE.ASM:291-294 — blank all 15 slots before input. */
-                hiscore_blank_name_entry(&hiscore_screen);
-            } else {
-                hiscore_screen.name_entry_active = 0;   /* table only */
-            }
-            state.hiscore_mode      = hs_mode;
+            int hs_score = end_of_game_score();
             /* MAIN.ASM:4689  mov game_mode,NEW_PLAY — after the table the
              * original starts a FRESH game, it does not return to the menu. */
-            state.hiscore_from_game = 1;
-            state.game_mode         = STATE_HISCORE;
+            hiscore_screen_open_after_game(&state, &hiscore_screen, &hiscores,
+                                           hs_mode, hs_score, game.level_num, 1);
             /* Drain any key still held from the game-over skip press —
              * without this, ENTER stays HELD into the hiscore screen and
              * IsKeyPressed(KEY_ENTER) only fires on the next release+press,
@@ -795,11 +880,64 @@ static void UpdateDrawFrame(void) {
         break;
     }
 
+    /* Entering a screen. */
+    {
+        static int prev_mode = -1;
+        /* iff_restart of the screen being entered, held back until its
+         * fades allow it: 1 = after the Shade_On (get_menu plays it after
+         * Shade_On, MAIN.ASM:258-260), 2 = after the Shade_Off (@@play_again,
+         * MAIN.ASM:1207, after Display_score's Shade_Off, HISCORE.ASM:120). */
+        static int restart_sfx = 0;
+        if (shade.phase == 2) {
+            shade_end_live_frame(&shade);   /* the dark live frame: Shade_On next */
+        } else if (SHADE_ENABLED && shade.phase == 0 &&
+                   (int)state.game_mode != prev_mode) {
+            shade_start(&shade,
+                        screen_shade_for_transition(prev_mode, (int)state.game_mode),
+                        dc.night_on);
+        }
+        if ((int)state.game_mode != prev_mode) {
+            if (state.game_mode == STATE_HISCORE) {
+                if (prev_mode == STATE_MENU)
+                    /* Display_score_from_menu -> Load_Picture_HiScore
+                     * (HISCORE.ASM:96, FILE.ASM:437-439). */
+                    hiscore_screen_open_from_menu(&hiscore_screen, state.world);
+                else
+                    /* After a game: true_background_buffer, the board's own
+                     * background (HISCORE.ASM:189-192). */
+                    hiscore_screen_set_level_background(&hiscore_screen,
+                                                        game.world, game.level_num);
+            }
+            if (state.game_mode == STATE_MENU) {
+                /* Every way back to the menu goes through intro → get_menu
+                 * (MAIN.ASM:60-67, 221-262): the main menu (current_menu = 1),
+                 * the cursor back at (260,200), and iff_restart (MAIN.ASM:260). */
+                state.current_menu = 1;
+                menu_enter(&menu);
+                restart_sfx = 1;
+            } else if (state.game_mode == STATE_READY_TO_PLAY &&
+                       (prev_mode == STATE_HISCORE || prev_mode == STATE_GAME_OVER)) {
+                /* @@play_again, the new game after a game over
+                 * (MAIN.ASM:1206-1207  play_sound iff_restart). */
+                restart_sfx = 2;
+            } else {
+                restart_sfx = 0;
+            }
+            prev_mode = (int)state.game_mode;
+        }
+        if ((restart_sfx == 1 && shade.phase == 0) ||
+            (restart_sfx == 2 && shade.phase != 1)) {
+            audio_play(&audio, SFX_RESTART);
+            restart_sfx = 0;
+        }
+    }
+
     /* Track previous state for the play-again edge detector (P1-ASM-17).
      * Only the _AGAIN → _AGAIN persistence matters here; other transitions
      * are fine. */
     prev_ready_state = state.game_mode;
 
+frame_end:
     /* GIF recorder: capture canvas once per frame if recording. Also draw REC
      * indicator in window coordinates so it appears over the letterbox. */
     if (gif_recorder_is_recording()) {
@@ -807,6 +945,9 @@ static void UpdateDrawFrame(void) {
         int ww = GetScreenWidth();
         DrawCircle(ww - 22, 22, 8, (Color){220, 40, 40, 255});
         DrawText("REC", ww - 52, 16, 14, (Color){220, 40, 40, 255});
+        /* Drawn after FINISH_DRAWING(): flush it now, or it stays in the
+         * batch until the next frame's ClearBackground wipes it. */
+        rlDrawRenderBatchActive();
     }
 
 #if defined(PLATFORM_WEB)
@@ -848,8 +989,14 @@ int main(void) {
     /* MSIX/Start-menu activation hands us an arbitrary CWD (typically
      * C:\WINDOWS\system32). Anchor CWD on the exe directory so relative
      * "assets/..." paths resolve to the install layout. Must run before
-     * InitWindow because the window icon load already reads from assets/. */
-    ChangeDirectory(GetApplicationDirectory());
+     * InitWindow because the window icon load already reads from assets/.
+     * Only when assets/ is actually there: a local non-MSVC build leaves the
+     * binary in build/ without assets/, and the README runs it from the repo
+     * root (./build/brickblaster), whose CWD already has assets/ and data/. */
+    {
+        const char *app_dir = GetApplicationDirectory();
+        if (DirectoryExists(TextFormat("%sassets", app_dir))) ChangeDirectory(app_dir);
+    }
 #endif
 
 #if defined(PLATFORM_ANDROID)
@@ -940,7 +1087,7 @@ int main(void) {
 
     /* Load screen assets that are needed immediately at startup.
      * intro and final are loaded lazily on first state entry —
-     * intro has 36 frames and final has 418 frames, so deferring
+     * intro has 36 frames and final has 385 frames, so deferring
      * them cuts startup time dramatically (especially on Wear OS / web). */
     overlays_init(&assets);
     editor_bind_assets(&assets);
@@ -952,9 +1099,15 @@ int main(void) {
     /* Initialize music manager */
     music_manager_init(&music);
 
-    /* Load high scores from file */
+    /* Save folder: data/ next to the exe when writable, else a per-user
+     * folder; Android internal storage; IDBFS on the web (paths.h). */
+    paths_init();
+
+    /* Load high scores from file. A record table left in a read-only data/
+     * (older install) is still picked up when the save folder has none. */
     hiscore_init_defaults(&hiscores);
-    hiscore_load(&hiscores, "data/blaster.scr");
+    if (hiscore_load(&hiscores, paths_save("blaster.scr")) != 0)
+        (void)hiscore_load(&hiscores, paths_shipped("blaster.scr"));
 
     /* P1-ASM-23: load the ASM-style Blaster.cfg text file if present.
      * We look in the data/ folder — mirror of the 1999 game folder.
@@ -962,7 +1115,14 @@ int main(void) {
      * (rolled back with the modern-UI settings system), so we reclaim the
      * canonical filename and match the 1999 DOS build exactly. */
     settings_defaults(&cfg);
-    (void)settings_load_cfg(&cfg, "data/blaster.cfg");
+    {
+        /* LoadFileText: plain file on desktop/web, APK asset on Android. */
+        char *cfg_text = LoadFileText(paths_shipped("blaster.cfg"));
+        if (cfg_text) {
+            (void)settings_parse_cfg(&cfg, cfg_text);
+            UnloadFileText(cfg_text);
+        }
+    }
 
     /* P1-ASM-24: restore persisted volumes. FILE.ASM:795-811 Read_Config_User
      * reads two bytes, each a level 0..64, and FILE.ASM:706-709 copies them
@@ -970,7 +1130,16 @@ int main(void) {
      * (FILE.ASM:815-816) when the file is missing. */
     {
         int vm = 32, vs = 64;
-        (void)settings_load_usr(&vm, &vs, "data/blaster.usr");
+        if (!settings_load_usr(&vm, &vs, paths_save("blaster.usr"))) {
+            /* First run: the shipped data/blaster.usr (an APK asset on
+             * Android, hence LoadFileData). */
+            int sz = 0;
+            unsigned char *b = LoadFileData(paths_shipped("blaster.usr"), &sz);
+            if (b) {
+                (void)settings_parse_usr(&vm, &vs, b, sz);
+                UnloadFileData(b);
+            }
+        }
         state.music_volume = vm;
         state.sfx_volume   = vs;
     }
@@ -1025,19 +1194,50 @@ int main(void) {
     }
 #endif
 
+#if !defined(PLATFORM_WEB)
+    /* Quit from the menu: MAIN.ASM:204-208 @@exit — shade_volume,On then
+     * Shade_Off: 32 palette steps, and at each one Master_Volume (music) and
+     * Master_Volume_Sfx take Master_Volume - 2 while that stays >= 0
+     * (DRAW.ASM:298-308). Closing the window is not a menu choice: no fade. */
+    if (SHADE_ENABLED && state.quit_requested && !WindowShouldClose()) {
+        int vol = state.music_volume;
+        for (int k = 0; k < SHADE_STEPS; k++) {
+            PollInputEvents();
+            if (vol - 2 >= 0) {
+                vol -= 2;
+                music_manager_set_volume(&music, vol);
+                audio.sfx_volume = vol;
+            }
+            music_manager_update(&music);
+            asm_calc_random();
+            dc.shade_level = k;
+            BeginDrawing();
+            ClearBackground(BLACK);
+            draw_canvas_to_screen(&dc, &game);
+            FINISH_DRAWING();
+            SwapScreenBuffer();
+            WaitTime(1.0 / 60.0);
+        }
+    }
+#endif
+
     /* ---------------------------------------------------------------
      * Cleanup
      * --------------------------------------------------------------- */
     gif_recorder_shutdown();  /* finalize GIF if still recording */
-    hiscore_save(&hiscores, "data/blaster.scr");
+    /* No high-score write here: the 1999 game writes Blaster.scr only when a
+     * name is validated (HISCORE.ASM:333-338 @@stop -> save_score), which
+     * screen_hiscore.c does. Writing at exit saved the provisional "???"
+     * line of an unfinished entry, or replaced a file that failed to load
+     * with the default table. */
     /* P1-ASM-24: persist current volume toggles to .usr so they survive a
-     * restart — mirrors ASM Write_Config_User (FILE.ASM:822-832). */
+     * restart — mirrors ASM Write_Config_User (FILE.ASM:822-832), called at
+     * exit (MAIN.ASM:1372). */
     {
         (void)settings_save_usr(state.music_volume, state.sfx_volume,
-                                "data/blaster.usr");
+                                paths_save("blaster.usr"));
     }
 
-    intro_assets_unload(&intro);
     intro_original_assets_unload(&intro_original);
     menu_assets_unload(&menu);
     hiscore_screen_unload(&hiscore_screen);

@@ -151,7 +151,13 @@ shipped 1999 binary never had), and the world 1 backgrounds were converted
 through the wrong palette, so 858 718 pixels per screen were wrong and a
 dark veil had been added to hide them. **Releases up to v0.1.5 predate all
 of this** and do not have the parity their bundled README claims; `v0.2.0`
-is the first release that carries the full parity pass.
+is the first release that carries the August parity pass. Its desktop
+archives, up to `v0.2.3`, still shipped without `data/`, so the Windows,
+Linux and macOS builds played with the compiled defaults instead of
+`Blaster.cfg` (options every 60 frames instead of 6/10/12, among others) and
+saved nothing; the web build was not affected. A second audit in December
+2026 found further gaps (controls, screens, end-of-game flow); they are
+fixed on `main` and listed under *Unreleased* in [CHANGELOG.md](CHANGELOG.md).
 
 Where the material comes from, and what the sources actually say about
 licensing — including the questions still unanswered upstream:
@@ -190,9 +196,10 @@ issue or a PR.
   the Wear OS 2x draw path). ASM-exact containment check.
 - ✅ **Unbreakable bricks flicker**: removed the ambient frame-toggle
   that pulsed every incassable brick in sync.
-- ✅ **ESC binding**: ESC toggles pause from gameplay and exits to the
-  main menu from the pause screen (desktop UX; `P` / click / gamepad
-  still resume as before).
+- ✅ **ESC binding**: superseded in December 2026. ESC now does what it
+  did in 1999 — back to the menu from the game, quit from the menu — and
+  `P` pauses; ESC on the pause screen still returns to the menu (see the
+  GPL §5 notice).
 - ✅ **Startup intro**: plays only `media.png` (Media Pocket splash,
   `MAIN.ASM:54 File_Editor = Media.gif`) + `credit_b.png`. The
   animated `intro.flc` logo and the remaining credit letters are part
@@ -256,36 +263,47 @@ Produces a static bundle; serve `build-web/` over HTTP (opening the
 
 ### Android
 See [`android/README.md`](android/README.md) (Gradle + NDK). The APK is
-experimental: not yet soak-tested on a physical phone, and scores and
-settings do not persist.
+experimental: not yet soak-tested on a physical phone. Scores and volumes
+are written to the app's internal storage (not yet verified on a device).
 
 ### Build flags
 
 | Flag | Default | Effect |
 |---|---|---|
 | `-DTAKOHI_BRANDING=OFF` | `ON` | Strip TakoHi publisher splash at end of intro |
-| `-DGIF_RECORDER=OFF` | `ON` | Remove F12 GIF capture (reduces binary) |
+| `-DGIF_RECORDER=ON` | `OFF` | Add F12 GIF capture (for README demo GIFs). While recording, each captured frame is read back from the GPU and encoded on the game thread, so the game slows down until F12 is pressed again. The Android build always has it (`android/app/src/main/cpp/CMakeLists.txt`) |
+| `-DDEV_CHEATS=ON` | `OFF` | Add the F9 developer test board (19 balls, an option per brick). Never use it for a release: its scores go into the table like any other |
 | `-DBUILD_TESTS=ON` | `OFF` | Build `bb_tests`, the headless parity suite |
 
-For a 100%-vanilla build matching the 1999 release exactly:
+With the default flags a desktop build plays like the 1999 game, except for
+what the [GPL §5 notice](#modifications-from-the-1999-original-gpl-5-notice)
+lists. `-DTAKOHI_BRANDING=OFF` also removes the publisher slide, the one
+start-up difference left:
 ```bash
-cmake -B build -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DTAKOHI_BRANDING=OFF -DGIF_RECORDER=OFF
+cmake -B build -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DTAKOHI_BRANDING=OFF
 ```
 
 ## Controls
 
-| Action | Keyboard | Gamepad | Touch |
+| Action | Mouse / keyboard | Gamepad | Touch |
 |---|---|---|---|
-| Move paddle | ← → / A D / mouse | Left stick / D-pad | Drag |
-| Fire ball | Space | A (Cross) | Tap |
-| Pause | P / Esc | Start | On-screen pause button |
-| Back | Esc | B (Circle) | On-screen button |
+| Move paddle | mouse (relative, as in 1999) / ← → / A D | Left stick / D-pad | Drag |
+| Serve | left button / Ctrl / Space | A (Cross) | Tap |
+| Fire (gun) | left button / Space | A (Cross) | Tap |
+| Pause | P | Start | On-screen pause button |
+| Leave the game for the menu | Esc | — | Pause, then EXIT |
+| Back in the menus | — (Esc quits, as in 1999) | B (Circle) | On-screen button |
+| Quit | Esc in the menus | — | — |
 | Music / SFX volume | drag the menu VU meter | — | drag |
-| Screenshot GIF | F12 | — | — |
+| Screenshot GIF | F12 (`-DGIF_RECORDER=ON` builds) | — | — |
 
-**2-player keyboard** — P1 arrows + Space, P2 Q/A (left) D (right) + F.
-A/D also move P1 in solo, but not while P2 is on the keyboard — A is P2's
-left there (`src/input_frame.c:98`).
+On desktop the mouse moves the paddle by its motion, scaled by
+`Mouse_Speed` in `data/blaster.cfg` (-5..+5), and the cursor is captured
+while you play (P or Esc releases it). In the browser the paddle follows the
+cursor's position instead.
+**2-player keyboard** — P1 on the mouse (or the arrows), P2 Q/A (left)
+D (right), fire Ctrl (as in 1999) or F. A/D also move P1 in solo, but not
+while P2 is on the keyboard — A is P2's left there.
 **2-player gamepad** — P1 on gamepad 0, P2 on gamepad 1.
 
 ## Project structure
@@ -308,9 +326,12 @@ assets/
                   40 real levels then 0xFF padding)
   backgrounds/    Menu / hiscore backgrounds
 data/
-  blaster.cfg     Optional runtime config override (mirrors ASM Blaster.cfg)
-  blaster.scr     High scores (persistent, XOR-encoded)
-  blaster.usr     Volume settings (2 bytes, per FILE.ASM:813)
+  blaster.cfg     Game balance read at start (the 1999 Blaster_en.cfg) —
+                  shipped in every release archive, the APK and the web bundle
+  blaster.scr     High scores (XOR-encoded) — written to the save folder
+  blaster.usr     Volume settings (2 bytes, per FILE.ASM:813) — default
+                  shipped here (the 1999 Blaster.usr: music 34, sfx 64),
+                  current value written to the save folder
 third_party/
   gif.h           Public-domain header-only GIF encoder (for F12 recorder)
 audit-2026-08-13-parity.md   Full ASM parity audit, August 2026
@@ -327,26 +348,156 @@ section 5, the following prominent modifications were made in 2026:
   rendering, audio, and input abstraction.
 - Target platforms extended from Windows/DOS to Linux, macOS, the Web
   (WebAssembly) and Android.
-- Main loop converted from vsync-locked 70 Hz (DOS IRQ timer) to 60 Hz
-  via raylib frame pacing with custom `SUPPORT_CUSTOM_FRAME_CONTROL`.
-- Palette-indexed VGA rendering replaced by RGBA textures. The palette
-  fades in `DRAW.ASM` (Shade_On/Shade_Off) are approximated with alpha
-  overlays. Night-mode palette swap replaced by an RGBA dim overlay.
+- Main loop paced by raylib at 60 Hz with custom
+  `SUPPORT_CUSTOM_FRAME_CONTROL`. The 1999 binary is the WinEOS build and
+  also ran one frame per 60 Hz vertical blank (`wait_synchro` /
+  `Wait_Vbl`, audit-2026-08-13-parity.md §6d), so the mapping is one
+  frame for one frame.
+- Palette-indexed VGA rendering replaced by RGBA textures. The screen
+  fades of `DRAW.ASM` (Shade_Off/Shade_On, 32 steps, the game frozen
+  meanwhile) and the night palette (`MAIN.ASM:6650-6658`) are reproduced
+  by lowering every channel of the whole picture by 8 per step, which is
+  `init_shade`'s 2 per step on the 6-bit palette. Differences: the
+  pictures of the intro, the credits and the victory animation fade with
+  alpha inside their own screens, and the Shade_Off between the victory
+  animation and its text (`HISCORE.ASM:34`) is not played; the two-part
+  Shade_On of `display_Intro` (`MAIN.ASM:872-883`) is a single fade;
+  `fade_options`, the pulse of a few palette entries on the menu icon
+  under the cursor and on the option panel after a pick-up
+  (`MAIN.ASM:623-627`, `5703-5706`, `5729-5805`), cannot be reproduced
+  without palette indices: the menu draws a pulsing ring instead, and the
+  pick-up has no pulse. Wear OS builds play no screen fade at all (a dark
+  screen there trips the watch's ambient mode).
 - Audio pipeline: IFF samples converted to WAV; MOD tracks converted to
   looped WAV streams played via raylib's `MusicStream`.
 - File I/O: level/high-score/config files kept byte-compatible with
   the 1999 format; launcher paths adapted to modern OS conventions.
-- Optional compile-time additions (both OFF for vanilla builds):
-  - `TAKOHI_BRANDING` — publisher splash slide at end of intro.
-  - `GIF_RECORDER` — F12 in-game GIF capture for demo recording.
+- Save folder (`src/paths.c`): the 1999 game wrote `Blaster.scr` and
+  `Blaster.usr` in its own folder. The port does the same when it runs
+  from the game folder (an `assets/` folder is there) and `data/` is
+  writable; otherwise it uses
+  `%APPDATA%\BrickBlaster` (Windows),
+  `~/Library/Application Support/BrickBlaster` (macOS) or
+  `$XDG_DATA_HOME/brickblaster` / `~/.local/share/brickblaster` (Linux).
+  Android writes to the app's internal storage; the web build keeps them in
+  the browser's IndexedDB (an IDBFS mount at `/save`, `web/idbfs-pre.js`).
+  On the web and Android, where the game is closed without running its
+  exit code, the volumes are saved half a second after they stop changing
+  instead of at exit (`MAIN.ASM:1372`).
+- `Blaster.cfg`: `Editor_Flag` is not read (the 1999 in-game
+  editor and debug keys are not part of this port; the level editor is the
+  separate program under `editor/`). `src/screen_editor.c`, an older
+  in-port editor with other keys, other files and plain rectangles, is kept
+  in the sources but nothing opens it: wiring it to `Editor_Flag` would not
+  give back the 1999 editor, which works on the game screen itself
+  (`EDITOR.ASM`). Values outside the ranges written in
+  the file (`Time_Between_Option`, `Freq_Change_Speed` or `Extra_Life` at
+  0, a difficulty whose 24 `Freq_Option_*` are all 0) fall back to the
+  compiled defaults instead of reproducing the 1999 behaviour (an option
+  or a bonus life on every frame, or an endless loop in `random_options`).
+- Attract demo: losing every ball restarts the board (20 balls again,
+  `Init_Demo`) without charging a life, where the 1999 demo really loses
+  lives and ends on GAME OVER (`MAIN.ASM:1088`, `4666-4712`); and a ghost
+  ball is not counted as in play during the demo, so a ghost stuck in the
+  bottom strip cannot freeze it (`count_balls_in_play`, `MAIN.ASM:4601-4622`).
+- Game over (solo/coop): the "game over" overlay stays at least 30 frames,
+  then any key or click opens the score table, or it opens by itself after
+  180 frames; the 1999 game called `display_score` right after it
+  (MAIN.ASM:4678-4686). End of a duel: input is ignored for 30 frames so the
+  key still held from play does not close the winner panel at once.
+- The ship's teleport sequence at the start of a board (`telepod_ship_on`,
+  `MAIN.ASM:4716-4748`) is drawn over the paddle without pausing the game,
+  and the matching sequence at the end of a level (`telepod_ship_off`,
+  `MAIN.ASM:938`) is not shown.
+- Web and Android: serving the ball and releasing the magnet happen on a
+  fresh press, not while the button is held as in 1999 (`read_click`,
+  `MOUSE.ASM:437-465`), because a finger held on the screen to drag the
+  paddle would otherwise serve at once. Desktop builds keep the 1999 rule.
+- The "new life" text shown when the score earns a bonus life is erased
+  after 100 frames, like an option's text. In 1999 it was printed without
+  arming the option countdown (`detect_new_life_player_1`,
+  `MAIN.ASM:6450-6472`), so it stayed on screen until the next `print`
+  or `print_off`: the next option's text, a running option countdown
+  reaching `DELAI_INFO` (`MAIN.ASM:6304-6316`), a pause
+  (`MAIN.ASM:1274`) or the next serve (`MAIN.ASM:5293`).
+- Score table name entry: besides typing the name as in 1999
+  (`Get_name`, `HISCORE.ASM:278-344`), the letter under the cursor can be
+  changed with the Up/Down arrows, a gamepad, the Watch crown or five
+  on-screen buttons, and the cursor moved with Left/Right or a tap on a
+  letter, for players without a keyboard (kept on purpose for pen and
+  tablet players, commit 3505838). The five buttons sit in the right
+  margin, outside the table, and also answer the mouse on a desktop.
+  Otherwise the table is the 1999 one: the board's background after a
+  game, background 01 to 04 of the world from the menu, and the 15 lines of
+  `Print_score` at (120,22), 30 px apart, with the sprite cursor.
+- Language: the 1999 game spoke the language of the `Blaster.cfg` that was
+  installed (French by default, `Blaster_en.cfg` and `Blaster_es.cfg` on
+  the disc). The port adds German, Italian and Portuguese menu texts and
+  follows the system language: `LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`,
+  then the Windows display language, the first macOS preferred language,
+  the browser language or the Android locale; English when the system
+  language has no texts.
+- Mouse: on desktop the paddle follows the mouse's motion as in 1999
+  (`MOUSE.ASM:229-288`: half the motion, `Mouse_Speed` applied, a frame
+  without motion replaying the last one once, REVERSE inverting the motion).
+  One OS pixel of motion is taken as one mickey, which is not measured on
+  the 1999 binary. The cursor is captured during play and released on every
+  other screen and during the attract demo. The web build, the UWP build and touch screens place the
+  paddle under the pointer instead (a browser grants a pointer lock only
+  after a click), and REVERSE mirrors that position. In the menus the
+  cursor follows the mouse's position everywhere, and the arrow keys,
+  Enter and Space can move it and choose, for players without a mouse; in
+  1999 the menu cursor moved only by the mouse's motion, any key chose the
+  button under the cursor like a click, and Escape quit
+  (`MOUSE.ASM:376-379`, `MAIN.ASM:298-335`).
+- Keyboard and gamepad: the arrows (and A/D in solo) and the gamepad move
+  player 1, by the 1999 keyboard step of player 2 (`speed_counter`, twice
+  the ball's launch speed, `MAIN.ASM:5345-5348`); in 1999 player 1 had only
+  the mouse. Space serves and fires, kept from earlier releases (audit
+  §6e): in 1999 it started a new game at once (`MAIN.ASM:1173-1181`). Ctrl
+  serves and fires for player 2 as in 1999 (`MOUSE.ASM:454-455`,
+  `475-476`). Player 2's keyboard moves are Q/A and D, plus F to fire: the
+  1999 keys are the EOS library's `left`/`right` symbols
+  (`MOUSE.ASM:35-46`), whose codes are not in the sources. The gamepad
+  (two pads in 2-player games) and the pause key on the gamepad (Start)
+  are port additions.
+- Esc: as in 1999 it leaves the game for the menu, "ready ?" included
+  (`MAIN.ASM:1138-1139`), and quits from any menu page
+  (`MAIN.ASM:328-332`, `401-407`). Two differences: Esc on the pause screen
+  returns to the menu, where in 1999 every key only resumed
+  (`MAIN.ASM:1265-1272`) — kept on purpose (player feedback, April 2026);
+  and in the browser and on Android, where the game cannot close itself,
+  Esc in the menus goes back one page.
+- Window: the 640×480 picture is scaled into a resizable window with black
+  bars (nearest-neighbour filtering); it opens at 1280×960, or smaller when
+  that does not fit the screen. The 1999 game ran full screen at 640×480.
+- Web: on a touch screen, after the first touch, an on-screen pause button
+  and "resume" / "exit" zones on the pause screen.
+- Android phone and tablet: on-screen left, right and FIRE buttons, finger
+  drag, a tilt mode that no screen can switch on today, vibrations on some
+  events (life lost, game over, brick hits), a screen asking to unfold a
+  folded phone, and a pause when the screen rotates. Their pad buttons step
+  1.4 times faster than the desktop keys.
+- Wear OS: no start-up intro, the crown moves the paddle and serves, the
+  falling options are drawn twice as large, and no screen fade.
+- Optional compile-time additions (`CMakeLists.txt`):
+  - `TAKOHI_BRANDING`, **ON** by default, a deliberate choice since the
+    first release — a publisher slide (logo and `www.takohi.me`) after
+    `credit_b` at start-up, which the 1999 game does not have; build with
+    `-DTAKOHI_BRANDING=OFF` for the 1999 start-up sequence.
+  - `GIF_RECORDER`, **OFF** by default since December 2026 (it was ON
+    before) — F12 in-game GIF capture for demo recording. Always compiled
+    into the Android build.
+  - `DEV_CHEATS`, **OFF** by default — the F9 developer test board. Up to
+    `v0.2.3` it was in every release, F9 open to any player, and the
+    scores it gave went into the table.
 
-No gameplay constant, scoring rule, power-up table, level layout, or
-string is intentionally altered — the 24 power-ups match `struc_options`
-byte-for-byte and the levels load unchanged from `.lv0` / `.lv1` /
-`.lv2`. A few visible behaviours still diverge while the polish pass
-is in progress (see [checklist](#polish-checklist-vs-the-1999-original));
-deliberate deviations are tracked in
-[audit-findings.md](audit-findings.md).
+Gameplay constants, scoring rules, the power-up table and the level layouts
+are those of 1999 — the 24 power-ups match `struc_options` byte-for-byte and
+the levels load unchanged from `.lv0` / `.lv1` / `.lv2`. What differs is
+listed above: controls, platform additions, and the texts added for German,
+Italian and Portuguese players. Deliberate deviations and their history are
+tracked in [CHANGELOG.md](CHANGELOG.md) and the audit files.
 
 ## Credits
 
@@ -401,7 +552,7 @@ of the GPL v3.
 ## Release notes
 
 Release history lives in [CHANGELOG.md](CHANGELOG.md). The latest tag is
-`v0.2.0` (16 August 2026), which is also the version in `CMakeLists.txt`.
+`v0.2.3` (28 August 2026), which is also the version in `CMakeLists.txt`.
 `0.1.6` has a changelog section but was never tagged, and `0.1.7` never
 existed.
 

@@ -271,6 +271,11 @@ typedef struct {
      * ------------------------------------------------------------------- */
     int          demo_active;   /* demo_flag: 1 = demo/attract mode running */
     int          demo_timer;    /* demo_counter: counts down from DELAI_DEMO (800) */
+    int          computer_p2;   /* computer_flag: player 2 is the computer (menu
+                                 * control_2 == COMPUTER, MAIN.ASM:110-116). Set by
+                                 * the caller after game_init. */
+    int          auto_shoot_1;  /* delai_auto_shoot_player_1/2 (DRAW.ASM:155-156,  */
+    int          auto_shoot_2;  /* MAIN.ASM:1918-1920 / 2127-2129)                 */
 
     /* -------------------------------------------------------------------
      * Speed increase timer (per-game, not per-ball)
@@ -311,6 +316,8 @@ typedef struct {
     int          cfg_speed_delai;      /* Freq_Change_Speed  FILE.ASM:959 */
     int          cfg_speed_start[3];   /* Start_Speed    FILE.ASM:993-997 */
     int          cfg_bonus_extra_life; /* Extra_Life     FILE.ASM:942     */
+    int          cfg_mouse_speed;      /* Mouse_Speed    FILE.ASM:944-946 */
+    int          mouse_last_cx;        /* _cx of move_x  MOUSE.ASM:336     */
 
     /* F6-01: Per-powerup per-difficulty spawn frequencies, injected from
      * Blaster.cfg Freq_Option_* (FILE.ASM:962-973 + 1143 struc_options
@@ -443,6 +450,8 @@ void game_set_change_speed(Game *g, const int cs[3]);
  * re-seeds the life count and bonus threshold that game_init has just set. */
 void game_set_cfg_scalars(Game *g, int nbs_ball_start, int speed_delai,
                           const int speed_start[3], int bonus_extra_life);
+/* Mouse_Speed (-5..+5) from Blaster.cfg, read by control_mouse_speed. */
+void game_set_mouse_speed(Game *g, int mouse_speed);
 
 /* F6-01: inject per-powerup per-difficulty spawn frequencies from Blaster.cfg
  * Freq_Option_* (FILE.ASM:962-973). `freq` is indexed [PowerupType][0=easy,
