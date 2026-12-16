@@ -55,7 +55,7 @@ typedef struct {
     int sfx_volume;            // FILE.ASM:816  User_Volume_Sfx — 0..64
     int drag_enabled;          // 1=finger drag moves paddle, 0=off (default 1)
     int tilt_enabled;          // 1=accelerometer tilt moves paddle, 0=off (default 0)
-    int button_speed;          // Pad button speed: 1=VeryLow..5=VeryHigh (default 3=Med)
+    int button_speed;          // Pad button speed: 1=VeryLow..5=VeryHigh (default 2 = x1.0; 3 = x1.4 on phones)
     int tilt_speed;            // Tilt sensitivity: 1=VeryLow..5=VeryHigh (default 3=Med)
 } ScreenState;
 

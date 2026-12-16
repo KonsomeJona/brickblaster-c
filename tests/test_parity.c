@@ -1062,6 +1062,90 @@ static void t_a11_menu_table_draws_get_random_3(void) {
     CHECK(hss.bg_set == 0 && hss.bg_num == 7); /* board 40: 00_08 */
 }
 
+/* A4: the paddle follows the mouse's RELATIVE counters, as in 1999.
+ * Refresh_Mouse (MOUSE.ASM:229-236): INT 33h AX=0Bh, control_mouse_speed,
+ * neg ecx under REVERSE, then move_x (MOUSE.ASM:264-288) on the WIN32 build:
+ * `sar cx,1 / adc W cursor_1.sprite_pos_x,cx` — half the motion, rounded by
+ * the carry — and a frame without motion replays the last one once (_cx).
+ * Every expected step below is worked by hand from those instructions. */
+static int mouse_step(Game *g, int mickeys) {
+    FrameInput fi = idle_input();
+    fi.mouse_rel_active = 1;
+    fi.mouse_mickeys_x  = mickeys;
+    int before = g->paddle.x;
+    game_update(g, &fi);
+    return g->paddle.x - before;
+}
+
+static void t_a4_mouse_moves_the_paddle_relatively(void) {
+    begin("A4 mouse: relative counters, sar 1 + adc, _cx replay, Mouse_Speed, REVERSE (MOUSE.ASM:229-236, 264-288, 342-363)");
+    Game g;
+    boot(&g, 0);
+    game_set_mouse_speed(&g, 0);
+    g.paddle.x = 300;
+    CHECK(mouse_step(&g, 10) == 5);    /* sar 10 = 5, CF 0            */
+    CHECK(mouse_step(&g, 7) == 4);     /* sar 7 = 3, CF 1 -> 4        */
+    CHECK(mouse_step(&g, -7) == -3);   /* sar -7 = -4, CF 1 -> -3     */
+    CHECK(mouse_step(&g, 0) == -3);    /* _cx = -7 replayed once      */
+    CHECK(mouse_step(&g, 0) == 0);     /* _cx cleared                 */
+
+    game_set_mouse_speed(&g, 1);       /* Mouse_Speed (1): sal eax,1  */
+    g.paddle.x = 300;
+    CHECK(mouse_step(&g, 10) == 10);   /* 20, sar 1 = 10              */
+    CHECK(mouse_step(&g, 0) == 10);    /* replay of _cx = 20          */
+    CHECK(mouse_step(&g, 0) == 0);
+
+    game_set_mouse_speed(&g, -1);      /* Mouse_Speed (-1): sar eax,1 */
+    g.paddle.x = 300;
+    CHECK(mouse_step(&g, 10) == 3);    /* 5, sar 1 = 2, CF 1 -> 3     */
+    CHECK(mouse_step(&g, 0) == 3);
+    CHECK(mouse_step(&g, 0) == 0);
+
+    /* Large motion stops at the wall instead of jumping anywhere. */
+    game_set_mouse_speed(&g, 0);
+    g.paddle.x = 300;
+    mouse_step(&g, -2000);
+    CHECK(g.paddle.x == 112);          /* sprite_min_x = bord_x       */
+    mouse_step(&g, 0);
+    CHECK(g.paddle.x == 112);
+
+    /* REVERSE negates the counter, it does not mirror a position: the
+     * paddle moves by the same amount, the other way, from where it is. */
+    g.paddle.x = 150;
+    g.player_option[0] = POWERUP_REVERSE;
+    mouse_step(&g, 0);                 /* derive paddle.reversed      */
+    CHECK(g.paddle.reversed == 1);
+    CHECK(g.paddle.x == 150);          /* no jump to the mirror x     */
+    CHECK(mouse_step(&g, 10) == -5);   /* neg: -10, sar 1 = -5, CF 0  */
+}
+
+/* A3: no hidden x1.4 on player 1's keys. The 1999 game has a single keyboard
+ * step, speed_counter (MOUSE.ASM:49-51, 70-72, written at MAIN.ASM:5345-5348),
+ * used by player 2. Player 1's keys are a port convenience and now step by
+ * the same amount: button_speed 2 is s_btn_speed[1] = 1.0 (input_frame.c). */
+static void t_a3_player_one_keys_step_like_player_two(void) {
+    begin("A3 player 1 keyboard: multiplier 1.0, same step as player 2 (MOUSE.ASM:49-51)");
+    ScreenState st; screen_state_init(&st);
+    CHECK(st.button_speed == 2);
+}
+
+/* A6: CTRL is a click for read_click (MOUSE.ASM:454-455), and the serve
+ * reads read_click (MAIN.ASM:5281-5290): CTRL alone launches the ball. */
+static void t_a6_ctrl_serves_the_ball(void) {
+    begin("A6 CTRL serves the ball (read_click, MOUSE.ASM:454-455; MAIN.ASM:5286)");
+    Game g;
+    game_init(&g, NULL, NULL, DIFFICULTY_EASY, 0);
+    game_load_level(&g, 1);
+    game_spawn_ball(&g);
+    g.state = STATE_READY_TO_PLAY;
+    FrameInput fi = idle_input();
+    game_update(&g, &fi);
+    CHECK(g.state == STATE_READY_TO_PLAY);   /* nothing pressed: still waiting */
+    fi.ctrl_held = 1;
+    game_update(&g, &fi);
+    CHECK(g.state == STATE_PLAYING);
+}
+
 #if !defined(_WIN32)   /* setenv/unsetenv are POSIX */
 static void t_e10_language_from_the_locale_settings(void) {
     begin("E10/A9 language: LANGUAGE list and LC_ALL are read, not only LANG");
@@ -1129,6 +1213,9 @@ int main(void) {
     t_e04_shade_on_each_transition();
     t_e04_shade_is_32_steps();
     t_a11_menu_table_draws_get_random_3();
+    t_a4_mouse_moves_the_paddle_relatively();
+    t_a3_player_one_keys_step_like_player_two();
+    t_a6_ctrl_serves_the_ball();
 #if !defined(_WIN32)
     t_e10_language_from_the_locale_settings();
 #endif

@@ -341,6 +341,11 @@ static int change_speed_divisor(const Game *g) {
  *   mov speed_level,edx
  *   sub speed_level,eax         ; eax = (current_level-1)*17
  * → speed_level = speed_delai - (current_level - 1) * 17 */
+void game_set_mouse_speed(Game *g, int mouse_speed) {
+    if (!g) return;
+    g->cfg_mouse_speed = mouse_speed;
+}
+
 /* FILE.ASM:936-1005 Read_File_Config overwrites these at load; 0 = default. */
 void game_set_cfg_scalars(Game *g, int nbs_ball_start, int speed_delai,
                           const int speed_start[3], int bonus_extra_life) {
@@ -2251,8 +2256,38 @@ void game_update(Game *g, const FrameInput *input) {
         if (input->tilt_x != 0.0f)
             dx += (int)(input->tilt_x * g->paddle.speed * input->tilt_speed_mul);
 
-        /* Pointer snap: absolute paddle positioning from mouse/touch.
-         * pointer_game_x is already in game coordinates (post-letterbox). */
+        /* Mouse (desktop): relative counters, as Refresh_Mouse does.
+         * MOUSE.ASM:229-233  mov ax,0bh / int 33h / call control_mouse_speed
+         * MOUSE.ASM:234-236  REVERSE: neg ecx (the motion, not a position)
+         * MOUSE.ASM:264-288  move_x, WIN32 branch (the 1999 binary is the
+         * WinEOS build, audit-2026-08-13-parity.md §6d):
+         *   a frame without motion replays the previous one once (_cx),
+         *   then `sar cx,1 / adc W cursor_1.sprite_pos_x,cx` — half the
+         *   motion, the bit shifted out carried back in. */
+        if (input->mouse_rel_active) {
+            int cx = input->mouse_mickeys_x;
+            int ms = -g->cfg_mouse_speed;          /* control_mouse_speed: neg ecx */
+            if (ms < -15) ms = -15;                /* .cfg range is -5..+5; keep */
+            if (ms > 15)  ms = 15;                 /* the shift defined in C     */
+            if (ms < 0)      cx = (int)((unsigned)cx << (unsigned)(-ms)); /* sal */
+            else if (ms > 0) cx >>= ms;                                   /* sar */
+            if (g->paddle.reversed) cx = -cx;
+            if (cx != 0) {
+                g->mouse_last_cx = cx;
+            } else if (g->mouse_last_cx != 0) {
+                cx = g->mouse_last_cx;
+                g->mouse_last_cx = 0;
+            }
+            if (cx != 0) {
+                g->paddle.x += (cx >> 1) + (cx & 1);   /* sar cx,1 + adc (CF) */
+                paddle_clamp(&g->paddle);
+                g->demo_timer = DELAI_DEMO;
+            }
+        }
+
+        /* Pointer snap: absolute paddle positioning from touch (and the web
+         * and UWP mouse). pointer_game_x is already in game coordinates
+         * (post-letterbox). */
         if (input->pointer_active) {
             float game_x = input->pointer_game_x;
             /* MOUSE.ASM:33-47  POWERUP_REVERSE: mirror pointer around screen centre */
@@ -2303,6 +2338,9 @@ void game_update(Game *g, const FrameInput *input) {
     const int fire_level    = fire_pressed || input->fire_held;
     const int p2_fire_level = input->p2_fire || input->p2_fire_held;
 #endif
+    /* read_click (MOUSE.ASM:454-455) also counts CTRL; the serve reads it
+     * (MAIN.ASM:5286), whoever presses it. */
+    const int serve_ctrl = input->ctrl_held;
 
     /* ONE click launches BOTH balls. detect_start_game has a single gate —
      *     cmp computer_flag,On / je @@pass
@@ -2320,7 +2358,7 @@ void game_update(Game *g, const FrameInput *input) {
         int p1_fire = fire_level;
         int p2_fire = (g->game_mode > 0) ? p2_fire_level : 0;
         if ((g->state == STATE_READY_TO_PLAY || g->state == STATE_READY_TO_PLAY_AGAIN)
-            && (p1_fire || p2_fire)) {
+            && (p1_fire || p2_fire || serve_ctrl)) {
             /* Launch ball(s): MAIN.ASM:5290  mov game_mode,PLAYING */
             g->state = STATE_PLAYING;
             int launch_vx, launch_vy;
@@ -2360,9 +2398,11 @@ void game_update(Game *g, const FrameInput *input) {
              *    no P1 keyboard speed at all; the port invented one and seeded
              *    it with PADDLE_SPEED = 6 — which is just MOUSE.ASM:77's
              *    initialiser for P2. Deriving both from the same rule keeps
-             *    the two keyboard players symmetric and holds the paddle at a
-             *    constant 2:1 against the ball, which is what the ASM formula
-             *    expresses. Mouse control is unaffected: it sets x directly. */
+             *    the two keyboard players symmetric — on desktop, where P1's
+             *    button_speed_mul is 1.0 (screen_manager.c; phones use 1.4) —
+             *    and holds the paddle at a constant 2:1 against the ball,
+             *    which is what the ASM formula expresses. The mouse does not
+             *    use this step: it moves by its own counters (STEP 1). */
             g->paddle.speed   = 2 * launch_vx;
             g->paddle_2.speed = 2 * launch_vx;
         }

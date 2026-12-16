@@ -21,7 +21,14 @@ void screen_state_init(ScreenState *state) {
     state->sfx_volume   = 64;   /* FILE.ASM:816  User_Volume_Sfx db 64 */
     state->drag_enabled = 1;   /* finger drag ON by default */
     state->tilt_enabled = 0;   /* tilt OFF by default */
-    state->button_speed = 3;   /* pad buttons: Medium */
+#if defined(BRICKBLASTER_MOBILE)
+    state->button_speed = 3;   /* phone buttons: Medium (x1.4), port addition */
+#else
+    /* Keys and D-pad: x1.0, so player 1 steps by speed_counter exactly like
+     * player 2 (MOUSE.ASM:49-51, 70-72). It was 3 (x1.4) on every platform,
+     * set nowhere else, which made player 1 silently faster. */
+    state->button_speed = 2;
+#endif
     state->tilt_speed   = 3;   /* tilt: Medium */
 }
 

@@ -181,6 +181,9 @@ static void init_game_session(void) {
      * which point the port silently ignored them. */
     game_set_cfg_scalars(&game, cfg.nbs_ball_start, cfg.speed_delai,
                          cfg.speed_start, cfg.bonus_extra_life);
+    /* FILE.ASM:944-946  mov mouse_speed,edx — read by control_mouse_speed
+     * (MOUSE.ASM:342-363) on every relative mouse move. */
+    game_set_mouse_speed(&game, cfg.mouse_speed);
     /* Demo mode: transfer flag so game AI drives the paddle */
     if (state.demo_flag) game.demo_active = 1;
     /* MAIN.ASM:110-116  2 players with control_2 == COMPUTER: computer_flag.
@@ -355,6 +358,23 @@ static void UpdateDrawFrame(void) {
     dc.shade_level = shade.level;
     dc.night_on    = 0;   /* draw_frame_to_canvas sets it on game screens */
 
+#if !defined(PLATFORM_WEB) && !defined(PLATFORM_ANDROID) && !defined(UWP_BUILD)
+    /* Relative mouse (A4): during play the cursor is captured, so the
+     * motion counters keep running at the screen edges as INT 33h AX=0Bh
+     * did (MOUSE.ASM:229-233). Released on every other screen (menus,
+     * pause, scores) so the mouse can leave the window. */
+    {
+        static int captured = 0;
+        int want = (state.game_mode == STATE_PLAYING ||
+                    state.game_mode == STATE_READY_TO_PLAY ||
+                    state.game_mode == STATE_READY_TO_PLAY_AGAIN);
+        if (want != captured) {
+            if (want) DisableCursor(); else EnableCursor();
+            captured = want;
+        }
+    }
+#endif
+
     /* Poll all input sources into a single platform-agnostic struct.
      * Must be called exactly once per frame, before game_update().
      * in_game flag: mouse clicks are only treated as fire during gameplay.
@@ -379,7 +399,7 @@ static void UpdateDrawFrame(void) {
              * game_update from game.computer_p2 — MAIN.ASM:5148-5166
              * demo_move_x_player_2, 3289-3290, 2118-2129. */
         }
-        /* Pause: P key, ESC, gamepad Start, or the on-screen touch button
+        /* Pause: P key, gamepad Start, or the on-screen touch button
          * (hit-tested inside frame_input_poll when the touch UI is active —
          * see PAUSE_BTN_* / input_touch_ui_active in input_frame.h). */
     }
@@ -569,10 +589,11 @@ static void UpdateDrawFrame(void) {
      * --------------------------------------------------------------- */
     case STATE_READY_TO_PLAY:
     case STATE_READY_TO_PLAY_AGAIN:
-        /* ESC bails out of the session back to the main menu — modern UX
-         * convention (not in ASM, which only listened for fire on this
-         * overlay). Checked before spawn/draw so a stray press doesn't
-         * initialise a game that the user immediately abandons. */
+        /* ESC leaves the game for the main menu, as in 1999: the game loop
+         * tests it on every frame, "ready ?" included (MAIN.ASM:1138-1139
+         * `cmp B [ebp+all],escape / je @@exit`, then `ret` at 1183-1192).
+         * Checked before spawn/draw so a stray press doesn't initialise a
+         * game that the user immediately abandons. */
         if (IsKeyPressed(KEY_ESCAPE)) {
             state.game_mode    = STATE_MENU;
             state.current_menu = 1;
@@ -635,6 +656,16 @@ static void UpdateDrawFrame(void) {
          * initialise the session on demand. */
         if (!game_initialized) init_game_session();
 
+        /* ESC: straight back to the menu (MAIN.ASM:1138-1139, 1183-1192),
+         * demo included. */
+        if (IsKeyPressed(KEY_ESCAPE)) {
+            state.game_mode    = STATE_MENU;
+            state.current_menu = 1;
+            game.state         = STATE_MENU;
+            game_initialized   = 0;
+            break;
+        }
+
         /* Pause: P key, gamepad Start, or pause button. */
         if (fi.pause_pressed) {
             game.state      = STATE_PAUSED;
@@ -694,11 +725,11 @@ static void UpdateDrawFrame(void) {
         /* EXIT may have changed state to STATE_MENU — don't override it */
         if (state.game_mode != STATE_PAUSED) break;
 
-        /* ESC from a paused game exits to the main menu — desktop UX
-         * convention (David feedback, 2026-04-21). Checked before the
-         * generic "any key resumes" block so ESC gets the priority
-         * interpretation. Also matches pause_pressed logic in
-         * input_frame.c where ESC toggles pause from PLAYING. */
+        /* ESC from a paused game exits to the main menu. Port addition,
+         * kept on purpose (David feedback, 2026-04-21): in 1999 any key,
+         * ESC included, only resumes (MAIN.ASM:1265-1272). Listed in the
+         * README GPL §5 notice. Checked before the generic "any key
+         * resumes" block so ESC gets the priority interpretation. */
         if (IsKeyPressed(KEY_ESCAPE)) {
             state.game_mode    = STATE_MENU;
             state.current_menu = 1;
@@ -749,15 +780,10 @@ static void UpdateDrawFrame(void) {
      * MAIN.ASM:4666-4695
      * --------------------------------------------------------------- */
     case STATE_GAME_OVER:
-        /* ESC short-circuits the hiscore entry and returns to menu —
-         * modern UX convention (not in ASM). */
-        if (IsKeyPressed(KEY_ESCAPE)) {
-            game_over_timer  = 0;
-            game_initialized = 0;
-            state.game_mode  = STATE_MENU;
-            input_wait_click_release();
-            break;
-        }
+        /* No ESC shortcut here: in 1999 the game over runs display_score
+         * at once (MAIN.ASM:4678-4689), so the score table and the name
+         * entry always come first. ESC is just a key that skips the wait
+         * below; the record is no longer lost. */
         game_over_timer++;
         /* Duel: HISCORE.ASM:128-130  remove_wall / draw_sprites /
          * refresh_sprites — the bricks are wiped before final_dual. */

@@ -9,8 +9,13 @@ add_compile_definitions(BRICKBLASTER_VERSION="${PROJECT_VERSION}")
 option(TAKOHI_BRANDING "Show TakoHi publisher slide at end of intro" ON)
 
 # F12 GIF recorder — non-original debug tool for README demo GIFs.
-# Default ON; set to OFF for a 100% vanilla build.
-option(GIF_RECORDER "F12 in-game GIF screen recorder" ON)
+# OFF by default since the December 2026 audit (A15): a release plays like the
+# 1999 game, which has no F12. Turn it ON to record README demo GIFs.
+option(GIF_RECORDER "F12 in-game GIF screen recorder" OFF)
+
+# F9 test board (19 balls, an option per brick, scores still saved) — a
+# developer cheat, not in the 1999 game. Never ON in a release build.
+option(DEV_CHEATS "F9 developer test board" OFF)
 
 # -------------------------------------------------------------------------
 # Raylib
@@ -42,6 +47,9 @@ if(TAKOHI_BRANDING)
 endif()
 if(GIF_RECORDER)
     add_compile_definitions(GIF_RECORDER=1)
+endif()
+if(DEV_CHEATS)
+    add_compile_definitions(BB_DEV_CHEATS=1)
 endif()
 
 # -------------------------------------------------------------------------

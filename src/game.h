@@ -316,6 +316,8 @@ typedef struct {
     int          cfg_speed_delai;      /* Freq_Change_Speed  FILE.ASM:959 */
     int          cfg_speed_start[3];   /* Start_Speed    FILE.ASM:993-997 */
     int          cfg_bonus_extra_life; /* Extra_Life     FILE.ASM:942     */
+    int          cfg_mouse_speed;      /* Mouse_Speed    FILE.ASM:944-946 */
+    int          mouse_last_cx;        /* _cx of move_x  MOUSE.ASM:336     */
 
     /* F6-01: Per-powerup per-difficulty spawn frequencies, injected from
      * Blaster.cfg Freq_Option_* (FILE.ASM:962-973 + 1143 struc_options
@@ -448,6 +450,8 @@ void game_set_change_speed(Game *g, const int cs[3]);
  * re-seeds the life count and bonus threshold that game_init has just set. */
 void game_set_cfg_scalars(Game *g, int nbs_ball_start, int speed_delai,
                           const int speed_start[3], int bonus_extra_life);
+/* Mouse_Speed (-5..+5) from Blaster.cfg, read by control_mouse_speed. */
+void game_set_mouse_speed(Game *g, int mouse_speed);
 
 /* F6-01: inject per-powerup per-difficulty spawn frequencies from Blaster.cfg
  * Freq_Option_* (FILE.ASM:962-973). `freq` is indexed [PowerupType][0=easy,

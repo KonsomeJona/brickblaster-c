@@ -106,16 +106,22 @@ void frame_input_poll(FrameInput *out, int drag_enabled, int tilt_enabled,
     }
 #endif
 
-    /* === Dev toggle === */
+    /* === Dev toggle ===
+     * F9 test board (19 balls, an option per brick). Not in the 1999 game,
+     * whose debug keys hang off Editor_Flag (MAIN.ASM:1108-1150): compiled
+     * only with -DBB_DEV_CHEATS=ON, never in a release build. */
+#if defined(BB_DEV_CHEATS)
     out->dev_f9_pressed = IsKeyPressed(KEY_F9);
+#endif
 
     /* === Keyboard: directional ===
-     * A/D are a port convenience for P1 (the 1999 game drove cursor_1 from
-     * the mouse only — MOUSE.ASM Refresh_Mouse). They collide with P2's
-     * keyboard bindings, which are Q/A left and D right (MOUSE.ASM:33-72
-     * Refresh_Keyboard drives cursor_2), so a single A press used to move
-     * BOTH paddles left. Drop the aliases while P2 is on the keyboard;
-     * the arrow keys and the mouse are unaffected. */
+     * The arrows and A/D are a port convenience for P1 (the 1999 game drove
+     * cursor_1 from the mouse only — MOUSE.ASM Refresh_Mouse); each press
+     * steps by speed_counter, the 1999 keyboard step of P2 (button_speed 2 =
+     * x1.0). A/D collide with the port's P2 keys (Q/A left, D right —
+     * frame_input_poll_p2), so a single A press used to move BOTH paddles
+     * left. Drop the aliases while P2 is on the keyboard; the arrow keys
+     * and the mouse are unaffected. */
     if (IsKeyDown(KEY_LEFT)  || (!p2_uses_keyboard && IsKeyDown(KEY_A))) out->move_left  = 1;
     if (IsKeyDown(KEY_RIGHT) || (!p2_uses_keyboard && IsKeyDown(KEY_D))) out->move_right = 1;
 
@@ -134,7 +140,12 @@ void frame_input_poll(FrameInput *out, int drag_enabled, int tilt_enabled,
         }
     }
 
-    /* === Fire: keyboard + mouse + gamepad === */
+    /* === CTRL: a click for read_click (MOUSE.ASM:454-455) === */
+    out->ctrl_held = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+
+    /* === Fire: keyboard + mouse + gamepad ===
+     * Space is the port's fire key, kept on purpose (audit §6e, August 2026):
+     * in 1999 Space started a new game (MAIN.ASM:1173-1181). */
     out->fire_pressed = IsKeyPressed(KEY_SPACE) || gamepad_confirm();
     out->fire_held    = IsKeyDown(KEY_SPACE) || gamepad_confirm_down();
 
@@ -256,12 +267,31 @@ void frame_input_poll(FrameInput *out, int drag_enabled, int tilt_enabled,
                 }
             }
         }
-#else
+#elif defined(PLATFORM_WEB)
+        /* Web: the mouse places the paddle by position (port addition —
+         * relative motion would need the Pointer Lock API, which a browser
+         * only grants after a click; README GPL §5 notice). */
         if (mouse_delta.x != 0.0f || mouse_delta.y != 0.0f) {
             Vector2 mp = { (float)GetMouseX(), (float)GetMouseY() };
             Vector2 cp = letterbox_screen_to_canvas(mp);
             out->pointer_active = 1;
             out->pointer_game_x = cp.x;
+        }
+#else
+        /* Desktop: the 1999 paddle follows the mouse's motion counters
+         * (MOUSE.ASM:229-233 INT 33h AX=0Bh), not its position. main.c
+         * captures the cursor during play so the motion never stops at a
+         * screen edge; game.c applies Mouse_Speed, REVERSE and move_x.
+         * OS pixels are taken as mickeys (supposed 1:1, not measured on
+         * the 1999 binary). Sub-pixel motion is carried to the next frame. */
+        if (in_game) {
+            static float acc = 0.0f;
+            int m;
+            acc += mouse_delta.x;
+            m = (int)acc;
+            acc -= (float)m;
+            out->mouse_rel_active = 1;
+            out->mouse_mickeys_x  = m;
         }
 #endif
     }
@@ -286,11 +316,11 @@ void frame_input_poll(FrameInput *out, int drag_enabled, int tilt_enabled,
     }
 
     /* === Pause ===
-     * Both `P` (per 1999 keybinding) and `ESC` (desktop UX convention)
-     * toggle pause. ESC in the PAUSED state is handled separately in
-     * main.c as an "exit to menu" shortcut — the pause handler there
-     * consumes it before this flag reaches the resume path. */
-    out->pause_pressed = IsKeyPressed(KEY_P) || IsKeyPressed(KEY_ESCAPE)
+     * `P` pauses (MAIN.ASM:1154-1155 key_p). ESC is not a pause key: in
+     * 1999 it leaves the game for the menu (MAIN.ASM:1138-1139), which
+     * main.c does on the PLAYING and ready screens. Gamepad Start and the
+     * on-screen button are port additions. */
+    out->pause_pressed = IsKeyPressed(KEY_P)
                       || gamepad_start() || pause_button_hit
                       || touch_pause_hit;
 
@@ -303,7 +333,7 @@ void frame_input_poll(FrameInput *out, int drag_enabled, int tilt_enabled,
     /* === Any input (for demo exit) === */
     out->any_input =
         out->move_left || out->move_right ||
-        out->fire_pressed || out->pause_pressed ||
+        out->fire_pressed || out->pause_pressed || out->ctrl_held ||
         out->pointer_active || out->dev_f9_pressed ||
         (out->stick_x != 0.0f) ||
         (out->tilt_x != 0.0f) ||
@@ -370,10 +400,18 @@ void frame_input_poll_p2(FrameInput *out, int mode) {
     out->p2_stick_x = 0.0f; out->p2_fire = 0; out->p2_fire_held = 0;
 
     if (mode == 1) {          /* keyboard */
+        /* Moves: Refresh_Keyboard tests the EOS symbols `left` / `right`
+         * (MOUSE.ASM:35-46), whose scan codes live in the EOS library, not
+         * in this source tree. Q/A and D are the port's choice (the arrows
+         * stay player 1's), not a 1999 binding — README GPL §5 notice.
+         * Fire: CTRL, as read_click_player_2 (MOUSE.ASM:475-476); F is a
+         * port extra kept for keyboards where CTRL is awkward. */
+        int ctrl_p = IsKeyPressed(KEY_LEFT_CONTROL) || IsKeyPressed(KEY_RIGHT_CONTROL);
+        int ctrl_d = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
         out->p2_left  = IsKeyDown(KEY_Q) || IsKeyDown(KEY_A);
         out->p2_right = IsKeyDown(KEY_D);
-        out->p2_fire      = IsKeyPressed(KEY_F);
-        out->p2_fire_held = IsKeyDown(KEY_F);
+        out->p2_fire      = IsKeyPressed(KEY_F) || ctrl_p;
+        out->p2_fire_held = IsKeyDown(KEY_F) || ctrl_d;
     } else if (mode == 2) {   /* joystick gamepad 1 */
         if (IsGamepadAvailable(1)) {
             out->p2_left  = IsGamepadButtonDown(1, GAMEPAD_BUTTON_LEFT_FACE_LEFT);

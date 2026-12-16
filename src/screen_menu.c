@@ -316,7 +316,20 @@ void menu_handle_input(ScreenState *state, MenuAssets *m, AudioState *audio,
     int menu = state->current_menu;
     if (menu < 1 || menu > 7) { state->current_menu = 1; menu = 1; }
 
-    /* ESC / gamepad B → cancel-equivalent (button d when present). */
+#if !defined(PLATFORM_WEB) && !defined(PLATFORM_ANDROID)
+    /* ESC quits the game from ANY menu page, as in 1999: get_menu turns a
+     * click made with ESC down into m_quit (MAIN.ASM:328-332), which falls
+     * through to `stc / ret` (MAIN.ASM:401-407) and intro jumps to @@exit
+     * (MAIN.ASM:79-80). A browser tab or an Android app cannot be closed by
+     * the game, so there ESC keeps the "back" below. */
+    if (IsKeyPressed(KEY_ESCAPE)) {
+        m->idle_frames = 0;
+        state->quit_requested = 1;
+        return;
+    }
+#endif
+    /* Gamepad B (and ESC on web / Android) → cancel-equivalent (button d
+     * when present); port addition for players without a mouse. */
     if (IsKeyPressed(KEY_ESCAPE) || gamepad_back()) {
         m->idle_frames = 0;
         if (menu == 1) state->quit_requested = 1;
