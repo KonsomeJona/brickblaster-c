@@ -332,13 +332,14 @@ void frame_input_poll(FrameInput *out, int drag_enabled, int tilt_enabled,
     out->any_input =
         out->move_left || out->move_right ||
         out->fire_pressed || out->pause_pressed || out->ctrl_held ||
-        out->pointer_active || out->dev_f9_pressed ||
+        out->dev_f9_pressed ||
         (out->stick_x != 0.0f) ||
         (out->tilt_x != 0.0f) ||
         (out->crown_delta > 0.05f || out->crown_delta < -0.05f) ||
         IsKeyDown(KEY_SPACE) ||
         IsMouseButtonDown(MOUSE_BUTTON_LEFT) ||
-        (mouse_delta.x != 0.0f || mouse_delta.y != 0.0f) ||
+        /* Moving the mouse does NOT end the demo: MAIN.ASM:1162-1163 only
+         * leaves on read_click (button or key), like ESC and SPACE. */
         (touch_count > 0) ||
         gamepad_any_input();
 }

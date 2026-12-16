@@ -400,6 +400,11 @@ section 5, the following prominent modifications were made in 2026:
   lives and ends on GAME OVER (`MAIN.ASM:1088`, `4666-4712`); and a ghost
   ball is not counted as in play during the demo, so a ghost stuck in the
   bottom strip cannot freeze it (`count_balls_in_play`, `MAIN.ASM:4601-4622`).
+- Game over (solo/coop): the "game over" overlay stays at least 30 frames,
+  then any key or click opens the score table, or it opens by itself after
+  180 frames; the 1999 game called `display_score` right after it
+  (MAIN.ASM:4678-4686). End of a duel: input is ignored for 30 frames so the
+  key still held from play does not close the winner panel at once.
 - The ship's teleport sequence at the start of a board (`telepod_ship_on`,
   `MAIN.ASM:4716-4748`) is drawn over the paddle without pausing the game,
   and the matching sequence at the end of a level (`telepod_ship_off`,
