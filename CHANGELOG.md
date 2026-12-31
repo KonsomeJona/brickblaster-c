@@ -13,6 +13,17 @@ inside the artefact rather than reading from it.
 
 ---
 
+## [0.3.1] — 2026-12-31
+
+### Fixed
+
+- Firing while the paddle explodes after a lost ball no longer leaves the game
+  running without a ball. In 1999 `destroy_vaisseau` (`MAIN.ASM:4792`) blocks
+  until the explosion is over; the port plays it inside the frame loop and took
+  the click as a serve.
+- Shots are drawn where they hit, at `sprite_pos_x`. The port centred them a
+  second time, 2.5 px (missile) or 4.5 px (small shots) to the right.
+
 ## [0.3.0] — 2026-12-16
 
 Two pieces of work in one release: the in-game editor and the Atoll world

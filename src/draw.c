@@ -770,16 +770,11 @@ static void draw_projectiles(DrawContext *dc, const Game *g) {
         const Projectile *p = &g->projectiles[i];
         if (!p->active) continue;
 
-        /* Projectile sprites are shared across players — MAIN.ASM tags
-         * sprite_player on the fired entity for scoring attribution, but
-         * visually both players shoot the same `shoot` / `mini_shoot`
-         * graphic.  Center the narrower sprite on the paddle-relative
-         * spawn point (game.c places p->x with vaisseau_tir's 12px width
-         * in mind; the real projectile is 3 or 8 wide). */
+        /* p->x is already the shot's own sprite_pos_x (MAIN.ASM:1949-1955 and
+         * 1983-2010, see game.c). Centring it a second time drew every shot
+         * 2.5 or 4.5 px too far right of where it hits. */
         Rectangle src = p->is_big ? SR_PROJ_BIG : SR_PROJ_MINI;
-        float pad_w   = p->is_big ? 13.0f : 12.0f;   /* cannon sprite width */
-        float offset  = (pad_w - src.width) * 0.5f;
-        Vector2 pos   = { (float)p->x + offset, (float)p->y };
+        Vector2 pos   = { (float)p->x, (float)p->y };
         DrawTextureRec(dc->assets->sprite_sheet, src, pos, WHITE);
     }
 }

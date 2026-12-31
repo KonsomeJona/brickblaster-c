@@ -370,6 +370,31 @@ static void t_life_lost_serves_both_players_again(void) {
     CHECK(g.balls[1].owner == 1);
 }
 
+static void t_fire_during_the_explosion_does_not_lose_the_serve(void) {
+    begin("fire during the paddle explosion does not serve: destroy_vaisseau blocks (MAIN.ASM:4792-4825)");
+    Game g; boot(&g, 0);
+    FrameInput fi = idle_input(), fire = idle_input();
+    fire.fire_pressed = fire.fire_held = 1;
+
+    only_one_ball(&g, 0);
+    g.balls[0].is_magnetic = 0;
+    g.balls[0].x  = PLAY_X1 + 4;
+    g.paddle.x    = PLAY_X2 - g.paddle.w - 4;
+    g.balls[0].y  = 460;
+    g.balls[0].vy = 6;
+    int i;
+    for (i = 0; i < 5 && g.state == STATE_PLAYING; i++) game_update(&g, &fi);
+    CHECK(g.state == STATE_READY_TO_PLAY_AGAIN);
+
+    for (i = 0; i < 5; i++) { game_update(&g, &fire); game_update(&g, &fi); }
+    CHECK(g.state == STATE_READY_TO_PLAY_AGAIN);
+    for (i = 0; i < PADDLE_EXPLO_TICKS + 2; i++) game_update(&g, &fi);
+    CHECK(g.ball_count == 1);
+    game_update(&g, &fire);
+    CHECK(g.state == STATE_PLAYING);
+    CHECK(g.balls[0].active && g.balls[0].vy != 0);
+}
+
 static void t_nbs_life_one_means_no_spare_ball(void) {
     begin("Nbs_Life (1) leaves 0 spare balls (FILE.ASM:948-951 dec edx, MAIN.ASM:1004)");
     Game g;
@@ -1333,6 +1358,7 @@ int main(void) {
     t_duel_counts_balls_per_player();
     t_bonus_life_steps_by_the_cfg_value();
     t_life_lost_serves_both_players_again();
+    t_fire_during_the_explosion_does_not_lose_the_serve();
     t_nbs_life_one_means_no_spare_ball();
     t_failed_level_load_still_resets_the_board();
     t_shipped_cfg_and_usr_are_read();
