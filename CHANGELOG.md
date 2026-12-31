@@ -13,7 +13,7 @@ inside the artefact rather than reading from it.
 
 ---
 
-## [Unreleased]
+## [0.3.1] — 2026-12-31
 
 ### Fixed
 
