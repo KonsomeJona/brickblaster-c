@@ -2368,6 +2368,11 @@ void game_update(Game *g, const FrameInput *input) {
         int p1_fire = fire_level;
         int p2_fire = (g->game_mode > 0) ? p2_fire_level : 0;
         if ((g->state == STATE_READY_TO_PLAY || g->state == STATE_READY_TO_PLAY_AGAIN)
+            /* No serve before the ball exists: destroy_vaisseau (MAIN.ASM:4792)
+             * holds the 1999 game until the explosion is over, without calling
+             * detect_start_game. Here the explosion runs inside the loop, so a fire
+             * press during it went to PLAYING without a ball, for ever. */
+            && g->ball_count > 0
             && (p1_fire || p2_fire || serve_ctrl)) {
             /* Launch ball(s): MAIN.ASM:5290  mov game_mode,PLAYING */
             g->state = STATE_PLAYING;
